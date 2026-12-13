@@ -1,0 +1,55 @@
+{{define "content"}}
+<div class="heading">
+  <h1>Telegram accounts</h1>
+  <a class="button primary" href="/link">Link a Telegram account</a>
+</div>
+
+{{if not .Data}}
+<section class="card">
+  <p>No Telegram account is linked yet.</p>
+  <p class="muted">Link one, then choose the chats Claude may read. Claude sees nothing else.</p>
+</section>
+{{end}}
+
+{{range .Data}}
+<section class="card account">
+  <div class="account-head">
+    <div>
+      <h2>{{.Label}} {{if .IsDefault}}<span class="badge">default</span>{{end}}</h2>
+      <p class="muted">{{.DisplayName}}{{if .Phone}} · +{{.Phone}}{{end}}</p>
+    </div>
+    {{if eq .Status "ok"}}
+      <span class="status ok">Working</span>
+    {{else}}
+      <span class="status bad">Needs relinking</span>
+    {{end}}
+  </div>
+
+  {{if ne .Status "ok"}}
+  <p class="notice error">{{.StatusReason}}. <a href="/link">Link this account again</a>: your chat choices are kept.</p>
+  {{end}}
+
+  <p>
+    {{if eq .Chats 0}}
+      <strong>Claude can't read any chats yet.</strong> Choose the chats it may read.
+    {{else}}
+      Claude can read <strong>{{.Chats}}</strong> {{if eq .Chats 1}}chat{{else}}chats{{end}}.
+    {{end}}
+  </p>
+
+  <div class="actions">
+    <a class="button" href="/accounts/{{.ID}}/chats">Choose chats</a>
+    {{if not .IsDefault}}
+    <form method="post" action="/accounts/{{.ID}}/default" class="inline">
+      <input type="hidden" name="csrf" value="{{$.CSRF}}">
+      <button>Make default</button>
+    </form>
+    {{end}}
+    <form method="post" action="/accounts/{{.ID}}/unlink" class="inline" data-confirm="Unlink {{.Label}}? The server logs out of this Telegram account and forgets its chat choices.">
+      <input type="hidden" name="csrf" value="{{$.CSRF}}">
+      <button class="danger">Unlink</button>
+    </form>
+  </div>
+</section>
+{{end}}
+{{end}}

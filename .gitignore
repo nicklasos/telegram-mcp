@@ -32,3 +32,10 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# Local data and builds
+/bin/
+/data/
+*.db
+*.db-shm
+*.db-wal

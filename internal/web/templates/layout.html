@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Title}} · telegram-mcp</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/accounts">telegram-mcp</a>
+    {{if .User}}
+    <form method="post" action="/logout" class="inline">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <span class="muted">{{.User}}</span>
+      <button class="link">Log out</button>
+    </form>
+    {{end}}
+  </header>
+  <main>
+    {{if .Flash}}<p class="notice">{{.Flash}}</p>{{end}}
+    {{if .Error}}<p class="notice error">{{.Error}}</p>{{end}}
+    {{template "content" .}}
+  </main>
+</body>
+</html>

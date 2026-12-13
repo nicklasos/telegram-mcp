@@ -1,0 +1,16 @@
+{{define "content"}}
+<section class="card narrow">
+  <h1>Log in</h1>
+  <form method="post" action="/login" class="stack">
+    <input type="hidden" name="next" value="{{.Data}}">
+    <label>Username
+      <input name="username" autocomplete="username" autocapitalize="none" required autofocus>
+    </label>
+    <label>Password
+      <input name="password" type="password" autocomplete="current-password" required>
+    </label>
+    <button class="primary">Log in</button>
+  </form>
+  <p class="muted small">No account? Ask the server admin to create one.</p>
+</section>
+{{end}}

@@ -1,0 +1,64 @@
+{{define "content"}}
+{{$d := .Data}}
+<div class="heading">
+  <h1>Chats Claude may read <span class="muted">· {{$d.Account.Label}}</span></h1>
+  <a href="/accounts">Back to accounts</a>
+</div>
+
+{{if $d.Problem}}
+<p class="notice error">{{$d.Problem}}{{if $d.Relink}} <a href="/link">Link again</a>{{end}}</p>
+{{end}}
+
+<form method="post" action="/accounts/{{$d.Account.ID}}/chats" id="chats">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+
+  <div class="toolbar">
+    <input type="search" id="filter" placeholder="Search chats" aria-label="Search chats">
+    <select id="kind" aria-label="Kind of chat">
+      <option value="">All kinds</option>
+      <option>Direct</option>
+      <option>Group</option>
+      <option>Channel</option>
+      <option>Bot</option>
+      <option>Saved</option>
+    </select>
+    <label class="check"><input type="checkbox" id="only-selected"> Only selected</label>
+    <a href="?refresh=1">Reload from Telegram</a>
+  </div>
+
+  <p class="muted small">
+    Only checked chats are visible to Claude. Chats you join later stay hidden until you check them here.
+    {{if $d.Capped}}Showing your {{len $d.Rows}} most recent chats.{{end}}
+  </p>
+
+  <table class="chats">
+    <thead>
+      <tr><th></th><th>Chat</th><th>Kind</th><th class="num">Unread</th><th>Last message</th></tr>
+    </thead>
+    <tbody>
+    {{range $d.Rows}}
+      <tr data-kind="{{kindLabel .Kind}}" data-text="{{.Title}} {{.Username}}">
+        <td><input type="checkbox" name="chat" value="{{.Ref}}" id="c-{{.Ref}}"{{if .Allowed}} checked{{end}}></td>
+        <td>
+          <label for="c-{{.Ref}}">{{.Title}}</label>
+          {{if .Username}}<span class="muted">@{{.Username}}</span>{{end}}
+          {{if .Missing}}<span class="muted small">(not in your recent chat list)</span>{{end}}
+        </td>
+        <td>{{kindLabel .Kind}}</td>
+        <td class="num">{{if .Unread}}{{.Unread}}{{end}}</td>
+        <td class="muted">{{date .LastActive}}</td>
+      </tr>
+    {{else}}
+      <tr><td colspan="5" class="muted">No chats to show.</td></tr>
+    {{end}}
+    </tbody>
+  </table>
+
+  <div class="savebar">
+    <span><strong id="selected-count">{{$d.Selected}}</strong> selected</span>
+    <button type="button" id="select-visible">Select shown</button>
+    <button type="button" id="clear-visible">Clear shown</button>
+    <button class="primary">Save</button>
+  </div>
+</form>
+{{end}}

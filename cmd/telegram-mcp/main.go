@@ -1,0 +1,297 @@
+// Command telegram-mcp is an MCP server that reads the Telegram chats you
+// choose, for several users and several Telegram accounts each.
+//
+// Usage:
+//
+//	telegram-mcp serve                 run the HTTP server (web pages)
+//	telegram-mcp health                check a running HTTP server
+//	telegram-mcp user create NAME      create a user (asks for a password)
+//	telegram-mcp user passwd NAME      change a user's password
+//	telegram-mcp user delete NAME      delete a user and log out their Telegram accounts
+//	telegram-mcp user list             list users
+package main
+
+import (
+	"bufio"
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"golang.org/x/term"
+
+	"github.com/nicklasos/telegram-mcp/config"
+	"github.com/nicklasos/telegram-mcp/internal/accounts"
+	"github.com/nicklasos/telegram-mcp/internal/db"
+	"github.com/nicklasos/telegram-mcp/internal/httpserver"
+	"github.com/nicklasos/telegram-mcp/internal/logger"
+	"github.com/nicklasos/telegram-mcp/internal/secret"
+	"github.com/nicklasos/telegram-mcp/internal/telegram"
+	"github.com/nicklasos/telegram-mcp/internal/users"
+	"github.com/nicklasos/telegram-mcp/internal/web"
+)
+
+const usage = `telegram-mcp ` + config.AppVersion + `
+
+Commands:
+  serve               Run the HTTP server (HOST, PORT)
+  health              Check that the HTTP server on PORT is healthy
+  user create NAME    Create a user; asks for the password
+  user passwd NAME    Change a user's password (logs out their browsers)
+  user delete NAME    Delete a user, logging out their Telegram accounts
+  user list           List users
+
+Passwords are read from the terminal, or from stdin when it is not a terminal
+(one line), e.g. for scripts: echo "$PW" | telegram-mcp user create nick
+`
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	var err error
+	switch os.Args[1] {
+	case "serve":
+		err = runServe(ctx)
+	case "health":
+		err = runHealth(ctx)
+	case "user":
+		err = runUser(ctx, os.Args[2:])
+	case "version", "--version":
+		fmt.Println(config.AppVersion)
+	case "-h", "--help", "help":
+		fmt.Fprint(os.Stderr, usage)
+	default:
+		fmt.Fprintf(os.Stderr, "unknown command %q\n\n%s", os.Args[1], usage)
+		os.Exit(2)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+}
+
+// app holds what the commands share.
+type app struct {
+	cfg      *config.Config
+	log      *slog.Logger
+	conn     *sql.DB
+	users    *users.Service
+	accounts *accounts.Service // nil without ENCRYPTION_KEY
+}
+
+func newApp(ctx context.Context, needTelegram bool) (*app, error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return nil, err
+	}
+	if needTelegram {
+		if err := cfg.RequireTelegram(); err != nil {
+			return nil, err
+		}
+	}
+	conn, err := db.Open(ctx, cfg.DatabasePath)
+	if err != nil {
+		return nil, err
+	}
+	a := &app{cfg: cfg, log: logger.New(cfg.LogLevel, cfg.LogFormat), conn: conn, users: users.NewService(conn)}
+	if len(cfg.EncryptionKey) > 0 {
+		box, err := secret.NewBox(cfg.EncryptionKey)
+		if err != nil {
+			return nil, err
+		}
+		a.accounts = accounts.NewService(conn, box)
+	}
+	return a, nil
+}
+
+func (a *app) telegramConfig() telegram.Config {
+	return telegram.Config{
+		AppID: a.cfg.TelegramAppID, APIHash: a.cfg.TelegramAPIHash, AppVersion: config.AppVersion,
+		RPS: a.cfg.TelegramRPS, Burst: a.cfg.TelegramBurst,
+	}
+}
+
+func runServe(ctx context.Context) error {
+	a, err := newApp(ctx, true)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = a.conn.Close() }()
+
+	pool := telegram.NewPool(ctx, a.telegramConfig(), a.accounts, a.log)
+	go pool.Run(ctx)
+	logins := telegram.NewLogins(ctx, a.telegramConfig(), a.accounts.Link, pool.Forget, a.log)
+
+	pages := web.New(web.Deps{
+		Users: a.users, Accounts: a.accounts, Logins: logins, Telegram: pool, Log: a.log,
+		PublicURL: a.cfg.PublicURL, TrustProxy: a.cfg.TrustProxy,
+	})
+	addr := net.JoinHostPort(a.cfg.Host, a.cfg.Port)
+	a.log.Info("web pages", "url", a.cfg.PublicURL)
+	err = httpserver.Run(ctx, addr, httpserver.New(a.conn, pages, a.log), a.log)
+	pool.StopAll()
+	return err
+}
+
+func runHealth(ctx context.Context) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	url := "http://" + net.JoinHostPort("127.0.0.1", cfg.Port) + "/healthz"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("unhealthy: %s", resp.Status)
+	}
+	return nil
+}
+
+func runUser(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: telegram-mcp user create|passwd|delete NAME, or user list")
+	}
+	cmd, rest := args[0], args[1:]
+	if cmd != "list" && len(rest) != 1 {
+		return fmt.Errorf("usage: telegram-mcp user %s NAME", cmd)
+	}
+	a, err := newApp(ctx, false)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = a.conn.Close() }()
+
+	switch cmd {
+	case "create":
+		if err := users.ValidateUsername(strings.ToLower(rest[0])); err != nil {
+			return err
+		}
+		pw, err := readNewPassword()
+		if err != nil {
+			return err
+		}
+		u, err := a.users.Create(ctx, rest[0], pw)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Created user %s. They can log in at %s/login\n", u.Username, a.cfg.PublicURL)
+	case "passwd":
+		if _, err := a.users.Get(ctx, rest[0]); err != nil {
+			return err
+		}
+		pw, err := readNewPassword()
+		if err != nil {
+			return err
+		}
+		if err := a.users.SetPassword(ctx, rest[0], pw); err != nil {
+			return err
+		}
+		fmt.Printf("Changed the password of %s and logged out their browsers.\n", strings.ToLower(rest[0]))
+	case "delete":
+		return a.deleteUser(ctx, rest[0])
+	case "list":
+		list, err := a.users.List(ctx)
+		if err != nil {
+			return err
+		}
+		if len(list) == 0 {
+			fmt.Println("No users yet. Create one with: telegram-mcp user create NAME")
+		}
+		for _, u := range list {
+			fmt.Printf("%s\tcreated %s\n", u.Username, u.CreatedAt.Format("2006-01-02"))
+		}
+	default:
+		return fmt.Errorf("unknown user command %q", cmd)
+	}
+	return nil
+}
+
+// deleteUser logs out the user's Telegram sessions (when it can) and deletes
+// the user with everything they linked.
+func (a *app) deleteUser(ctx context.Context, name string) error {
+	u, err := a.users.Get(ctx, name)
+	if err != nil {
+		return err
+	}
+	if a.accounts != nil {
+		list, err := a.accounts.List(ctx, u.ID)
+		if err != nil {
+			return err
+		}
+		if len(list) > 0 && a.cfg.RequireTelegram() == nil {
+			pool := telegram.NewPool(ctx, a.telegramConfig(), a.accounts, a.log)
+			for _, acct := range list {
+				lctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+				if err := pool.Logout(lctx, acct.ID); err != nil {
+					fmt.Fprintf(os.Stderr, "Could not log out %s in Telegram (%v); remove “telegram-mcp” in its Settings → Devices.\n", acct.Label(), err)
+				} else {
+					fmt.Printf("Logged out %s in Telegram.\n", acct.Label())
+				}
+				cancel()
+			}
+			pool.StopAll()
+		} else if len(list) > 0 {
+			fmt.Fprintln(os.Stderr, "Telegram settings are missing, so linked accounts stay logged in; remove “telegram-mcp” in Telegram → Settings → Devices.")
+		}
+	}
+	if err := a.users.Delete(ctx, name); err != nil {
+		return err
+	}
+	fmt.Printf("Deleted user %s.\n", u.Username)
+	return nil
+}
+
+// readNewPassword asks twice on a terminal, or reads one line from stdin.
+func readNewPassword() (string, error) {
+	fd := int(os.Stdin.Fd())
+	if !term.IsTerminal(fd) {
+		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return "", err
+		}
+		pw := strings.TrimRight(line, "\r\n")
+		return pw, users.ValidatePassword(pw)
+	}
+	fmt.Fprint(os.Stderr, "Password: ")
+	first, err := term.ReadPassword(fd)
+	fmt.Fprintln(os.Stderr)
+	if err != nil {
+		return "", err
+	}
+	if err := users.ValidatePassword(string(first)); err != nil {
+		return "", err
+	}
+	fmt.Fprint(os.Stderr, "Repeat password: ")
+	second, err := term.ReadPassword(fd)
+	fmt.Fprintln(os.Stderr)
+	if err != nil {
+		return "", err
+	}
+	if string(first) != string(second) {
+		return "", errors.New("the passwords do not match")
+	}
+	return string(first), nil
+}
