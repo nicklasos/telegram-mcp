@@ -13,6 +13,8 @@
     {{if .User}}
     <form method="post" action="/logout" class="inline">
       <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <a href="/accounts">Accounts</a>
+      {{if .IsAdmin}}<a href="/admin/users">Users</a>{{end}}
       <span class="muted">{{.User}}</span>
       <button class="link">Log out</button>
     </form>

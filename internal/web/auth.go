@@ -59,6 +59,17 @@ func (h *handler) requireUser(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// requireAdmin is requireUser for admins only.
+func (h *handler) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
+	return h.requireUser(func(w http.ResponseWriter, r *http.Request) {
+		if !sessionFrom(r.Context()).IsAdmin {
+			http.Error(w, "Only admins can open this page.", http.StatusForbidden)
+			return
+		}
+		next(w, r)
+	})
+}
+
 // sameOrigin rejects POSTs sent from other sites.
 func (h *handler) sameOrigin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

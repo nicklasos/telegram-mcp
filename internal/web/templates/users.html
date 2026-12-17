@@ -1,0 +1,53 @@
+{{define "content"}}
+<h1>Users</h1>
+
+<section class="card">
+  <h2 class="first">Add a user</h2>
+  <form method="post" action="/admin/users" class="row-form">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <input name="username" placeholder="Username" aria-label="Username" autocomplete="off" autocapitalize="none" required>
+    <input name="password" type="password" placeholder="Password (10+ characters)" aria-label="Password" autocomplete="new-password" minlength="10" required>
+    <label class="check"><input type="checkbox" name="admin"> Admin</label>
+    <button class="primary">Add</button>
+  </form>
+  <p class="muted small">Tell them the password yourself. They link their own Telegram accounts after logging in.</p>
+</section>
+
+<table class="chats users">
+  <thead>
+    <tr><th>User</th><th>Role</th><th class="num">Accounts</th><th>Created</th><th></th></tr>
+  </thead>
+  <tbody>
+  {{range .Data}}
+    <tr>
+      <td><strong>{{.Username}}</strong>{{if .Self}} <span class="muted">(you)</span>{{end}}</td>
+      <td>{{if .IsAdmin}}<span class="badge">admin</span>{{else}}user{{end}}</td>
+      <td class="num">{{.Accounts}}</td>
+      <td class="muted">{{date .CreatedAt}}</td>
+      <td><div class="row-actions">
+        <form method="post" action="/admin/users/{{.Username}}/password" class="inline">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <input name="password" type="password" placeholder="New password" aria-label="New password for {{.Username}}" autocomplete="new-password" minlength="10" required>
+          <button>Set password</button>
+        </form>
+        {{if not .Self}}
+        <form method="post" action="/admin/users/{{.Username}}/admin" class="inline">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          {{if .IsAdmin}}
+            <button>Remove admin</button>
+          {{else}}
+            <input type="hidden" name="admin" value="on">
+            <button>Make admin</button>
+          {{end}}
+        </form>
+        <form method="post" action="/admin/users/{{.Username}}/delete" class="inline" data-confirm="Delete {{.Username}}? The server logs out of their {{.Accounts}} Telegram account(s) and forgets their chat choices.">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <button class="danger">Delete</button>
+        </form>
+        {{end}}
+      </div></td>
+    </tr>
+  {{end}}
+  </tbody>
+</table>
+{{end}}

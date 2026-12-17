@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"rsc.io/qr"
@@ -55,6 +56,9 @@ type Deps struct {
 	PublicURL string
 	// TrustProxy uses X-Real-IP (set by nginx) as the client address.
 	TrustProxy bool
+	// SetupToken opens the first-run setup page (/setup?token=...) while the
+	// server has no users. Empty disables it.
+	SetupToken string
 }
 
 type handler struct {
@@ -68,6 +72,8 @@ type handler struct {
 	trustProxy bool
 	pages      map[string]*template.Template
 	loginLimit *limiter
+	setupToken string
+	setupMu    sync.Mutex
 }
 
 // New returns the web handler. It panics if the embedded templates are
@@ -81,6 +87,7 @@ func New(d Deps) http.Handler {
 		users: d.Users, accounts: d.Accounts, logins: d.Logins, tg: d.Telegram, log: d.Log,
 		origin: u.Scheme + "://" + u.Host, secure: u.Scheme == "https", trustProxy: d.TrustProxy,
 		pages: parsePages(), loginLimit: newLimiter(10, 15*time.Minute),
+		setupToken: d.SetupToken,
 	}
 
 	static, _ := fs.Sub(staticFS, "static")
@@ -104,6 +111,13 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("POST /link/cancel", h.requireUser(h.linkCancel))
 	mux.HandleFunc("GET /link/state", h.requireUser(h.linkState))
 	mux.HandleFunc("GET /link/qr.png", h.requireUser(h.linkQRImage))
+	mux.HandleFunc("GET /setup", h.setupPage)
+	mux.HandleFunc("POST /setup", h.setup)
+	mux.HandleFunc("GET /admin/users", h.requireAdmin(h.usersPage))
+	mux.HandleFunc("POST /admin/users", h.requireAdmin(h.createUser))
+	mux.HandleFunc("POST /admin/users/{name}/password", h.requireAdmin(h.resetPassword))
+	mux.HandleFunc("POST /admin/users/{name}/admin", h.requireAdmin(h.setAdmin))
+	mux.HandleFunc("POST /admin/users/{name}/delete", h.requireAdmin(h.deleteUser))
 	return securityHeaders(h.sameOrigin(mux))
 }
 
@@ -118,7 +132,7 @@ func parsePages() map[string]*template.Template {
 		},
 	}
 	pages := map[string]*template.Template{}
-	for _, name := range []string{"login", "accounts", "link", "chats"} {
+	for _, name := range []string{"login", "accounts", "link", "chats", "setup", "users"} {
 		pages[name] = template.Must(template.New("layout.html").Funcs(funcs).
 			ParseFS(templateFS, "templates/layout.html", "templates/"+name+".html"))
 	}
@@ -127,17 +141,18 @@ func parsePages() map[string]*template.Template {
 
 // view is the data every page gets.
 type view struct {
-	Title string
-	User  string
-	CSRF  string
-	Flash string
-	Error string
-	Data  any
+	Title   string
+	User    string
+	IsAdmin bool
+	CSRF    string
+	Flash   string
+	Error   string
+	Data    any
 }
 
 func (h *handler) render(w http.ResponseWriter, r *http.Request, page string, status int, v view) {
 	sess := sessionFrom(r.Context())
-	v.User, v.CSRF = sess.Username, sess.CSRFToken
+	v.User, v.IsAdmin, v.CSRF = sess.Username, sess.IsAdmin, sess.CSRFToken
 	if v.Flash == "" {
 		v.Flash = h.takeFlash(w, r)
 	}
@@ -156,6 +171,10 @@ func (h *handler) serverError(w http.ResponseWriter, r *http.Request, err error)
 // --- login ---
 
 func (h *handler) loginPage(w http.ResponseWriter, r *http.Request) {
+	if has, err := h.users.HasUsers(r.Context()); err == nil && !has {
+		http.Redirect(w, r, "/setup", http.StatusSeeOther)
+		return
+	}
 	h.render(w, r, "login", http.StatusOK, view{Title: "Log in", Data: r.URL.Query().Get("next")})
 }
 

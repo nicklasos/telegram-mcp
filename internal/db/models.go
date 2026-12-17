@@ -41,6 +41,7 @@ type User struct {
 	PasswordHash string
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
+	IsAdmin      int64
 }
 
 type WebSession struct {

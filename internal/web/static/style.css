@@ -99,3 +99,12 @@ table.chats { width: 100%; border-collapse: collapse; background: var(--card); b
   padding: .75rem 0; background: var(--bg);
 }
 .savebar span { margin-right: auto; }
+h2.first { margin-top: 0; }
+code { font-size: .9em; background: var(--note-bg); padding: .1rem .3rem; border-radius: 4px; }
+.row-form { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
+.row-form input[name="username"], .row-form input[name="password"] { flex: 1; min-width: 10rem; }
+.row-actions { display: flex; gap: .5rem; justify-content: flex-end; align-items: center; }
+.users th, .users td { white-space: nowrap; }
+.row-actions input[type="password"] { width: 10rem; padding: .35rem .5rem; }
+.row-actions button { padding: .35rem .6rem; }
+.users td { vertical-align: middle; }

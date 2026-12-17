@@ -1,0 +1,27 @@
+{{define "content"}}
+<section class="card narrow">
+  <h1>Set up telegram-mcp</h1>
+  {{if .Data.NoToken}}
+    <p>This server has no users yet. Create the first admin in one of two ways:</p>
+    <ul>
+      <li>Open the setup link that the server printed in its log when it started.</li>
+      <li>Or, on the server, run <code>telegram-mcp user create NAME --admin</code>.</li>
+    </ul>
+  {{else}}
+    <p>Create the first admin. Admins add other people on the Users page.</p>
+    <form method="post" action="/setup" class="stack">
+      <input type="hidden" name="token" value="{{.Data.Token}}">
+      <label>Username
+        <input name="username" value="{{.Data.Username}}" autocomplete="username" autocapitalize="none" required autofocus>
+      </label>
+      <label>Password <span class="muted small">(at least 10 characters)</span>
+        <input name="password" type="password" autocomplete="new-password" minlength="10" required>
+      </label>
+      <label>Repeat password
+        <input name="password2" type="password" autocomplete="new-password" minlength="10" required>
+      </label>
+      <button class="primary">Create admin</button>
+    </form>
+  {{end}}
+</section>
+{{end}}

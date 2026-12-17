@@ -4,7 +4,8 @@ An MCP server that lets Claude read the Telegram chats you choose, hosted on
 your own server. It logs in as your Telegram account (the user API, like
 Telegram Desktop), not as a bot, so it sees your real chats.
 
-- **Several users** on one server. The admin creates them from the console.
+- **Several users** on one server. Admins add them on the web Users page or
+  from the console.
 - **Several Telegram accounts per user**, linked from a web page with a QR code
   or a phone number (+ cloud password if the account has one).
 - **Nothing is visible by default.** Each account shows only the chats you
@@ -26,7 +27,7 @@ Claude ──MCP──▶ telegram-mcp ──MTProto──▶ Telegram
                    └─ SQLite: users, encrypted sessions, chosen chats
 ```
 
-1. The admin creates a user: `telegram-mcp user create nick`.
+1. An admin adds a user on the Users page (or `telegram-mcp user create nick`).
 2. The user logs in on the web page and links a Telegram account. Telegram
    lists the server as **telegram-mcp** in Settings → Devices; ending it there
    cuts the server off.
@@ -47,24 +48,38 @@ You need Go 1.26+ and a Telegram API app.
    ```
 
    and fill in `TELEGRAM_APP_ID` and `TELEGRAM_API_HASH`.
-3. Create a user and start the server:
+3. Start the server and create the first admin, in either of two ways:
 
-   ```bash
-   make user NAME=nick
-   make run
-   ```
+   - **Web:** run `make run`. With no users, the server logs a one-time setup
+     link (`/setup?token=...`). Open it and create the admin. The token
+     keeps strangers who find the URL first from taking the server; it stops
+     working once any user exists.
+   - **Console:** `telegram-mcp user create NAME --admin`, then `make run`.
 
-4. Open <http://localhost:8080>, log in and link your account.
+4. Open <http://localhost:8080>, log in and link your account. Add other
+   people on the **Users** page.
+
+## Admins
+
+Admins see a **Users** page (`/admin/users`) where they add users (as admins
+or not), set passwords (which logs that user's browsers out), make or remove
+admins, and delete users. Deleting a user logs the server out of their
+Telegram accounts. The last admin cannot be removed or deleted, and admins
+cannot demote or delete themselves on the web.
 
 ## Commands
 
 ```
 telegram-mcp serve               run the HTTP server (web pages)
 telegram-mcp health              check a running server (for Docker/monitoring)
-telegram-mcp user create NAME    create a user; asks for the password
+telegram-mcp user create NAME [--admin]
+                                 create a user (an admin with --admin);
+                                 asks for the password
+telegram-mcp user promote NAME   make a user an admin
+telegram-mcp user demote NAME    take admin rights away (not from the last admin)
 telegram-mcp user passwd NAME    change a password; logs out their browsers
 telegram-mcp user delete NAME    delete a user; logs out their Telegram accounts
-telegram-mcp user list           list users
+telegram-mcp user list           list users and their roles
 ```
 
 Passwords are read from the terminal, or as one line from stdin when it is
@@ -126,7 +141,7 @@ Code map:
 | `internal/users` | Users, bcrypt passwords, browser sessions |
 | `internal/accounts` | Linked Telegram accounts, encrypted sessions, chosen chats |
 | `internal/telegram` | gotd/td clients: login (QR, phone, 2FA), client pool, chat list |
-| `internal/web` | Web pages (Go templates, no JS framework) |
+| `internal/web` | Web pages (Go templates, no JS framework), first-run setup, admin Users page |
 | `internal/httpserver` | HTTP server and `/healthz` |
 | `migrations` | goose migrations, run on start-up |
 

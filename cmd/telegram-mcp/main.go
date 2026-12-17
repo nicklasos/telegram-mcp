@@ -5,7 +5,9 @@
 //
 //	telegram-mcp serve                 run the HTTP server (web pages)
 //	telegram-mcp health                check a running HTTP server
-//	telegram-mcp user create NAME      create a user (asks for a password)
+//	telegram-mcp user create NAME [--admin]  create a user (asks for a password)
+//	telegram-mcp user promote NAME     make a user an admin
+//	telegram-mcp user demote NAME      take admin rights away
 //	telegram-mcp user passwd NAME      change a user's password
 //	telegram-mcp user delete NAME      delete a user and log out their Telegram accounts
 //	telegram-mcp user list             list users
@@ -14,7 +16,9 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -23,6 +27,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -45,7 +50,11 @@ const usage = `telegram-mcp ` + config.AppVersion + `
 Commands:
   serve               Run the HTTP server (HOST, PORT)
   health              Check that the HTTP server on PORT is healthy
-  user create NAME    Create a user; asks for the password
+  user create NAME [--admin]
+                      Create a user; asks for the password. Admins manage
+                      users on the web page (/admin/users).
+  user promote NAME   Make a user an admin
+  user demote NAME    Take admin rights away (not from the last admin)
   user passwd NAME    Change a user's password (logs out their browsers)
   user delete NAME    Delete a user, logging out their Telegram accounts
   user list           List users
@@ -136,9 +145,26 @@ func runServe(ctx context.Context) error {
 	go pool.Run(ctx)
 	logins := telegram.NewLogins(ctx, a.telegramConfig(), a.accounts.Link, pool.Forget, a.log)
 
+	// With no users yet, open the first-run setup page behind a one-time
+	// token, so whoever finds the URL first cannot take the server.
+	var setupToken string
+	has, err := a.users.HasUsers(ctx)
+	if err != nil {
+		return err
+	}
+	if !has {
+		buf := make([]byte, 24)
+		if _, err := rand.Read(buf); err != nil {
+			return err
+		}
+		setupToken = base64.RawURLEncoding.EncodeToString(buf)
+		a.log.Warn("no users yet: create the admin at the setup link, or run `telegram-mcp user create NAME --admin`",
+			"setup_url", web.SetupURL(a.cfg.PublicURL, setupToken))
+	}
+
 	pages := web.New(web.Deps{
 		Users: a.users, Accounts: a.accounts, Logins: logins, Telegram: pool, Log: a.log,
-		PublicURL: a.cfg.PublicURL, TrustProxy: a.cfg.TrustProxy,
+		PublicURL: a.cfg.PublicURL, TrustProxy: a.cfg.TrustProxy, SetupToken: setupToken,
 	})
 	addr := net.JoinHostPort(a.cfg.Host, a.cfg.Port)
 	a.log.Info("web pages", "url", a.cfg.PublicURL)
@@ -172,10 +198,23 @@ func runHealth(ctx context.Context) error {
 
 func runUser(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: telegram-mcp user create|passwd|delete NAME, or user list")
+		return errors.New("usage: telegram-mcp user create|promote|demote|passwd|delete NAME, or user list")
 	}
 	cmd, rest := args[0], args[1:]
+	admin := false
+	if cmd == "create" {
+		rest = slices.DeleteFunc(slices.Clone(rest), func(a string) bool {
+			if a == "--admin" || a == "-admin" {
+				admin = true
+				return true
+			}
+			return false
+		})
+	}
 	if cmd != "list" && len(rest) != 1 {
+		if cmd == "create" {
+			return errors.New("usage: telegram-mcp user create NAME [--admin]")
+		}
 		return fmt.Errorf("usage: telegram-mcp user %s NAME", cmd)
 	}
 	a, err := newApp(ctx, false)
@@ -193,11 +232,24 @@ func runUser(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		u, err := a.users.Create(ctx, rest[0], pw)
+		u, err := a.users.Create(ctx, rest[0], pw, admin)
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Created user %s. They can log in at %s/login\n", u.Username, a.cfg.PublicURL)
+		role := "user"
+		if u.IsAdmin {
+			role = "admin"
+		}
+		fmt.Printf("Created %s %s. They can log in at %s/login\n", role, u.Username, a.cfg.PublicURL)
+	case "promote", "demote":
+		if err := a.users.SetAdmin(ctx, rest[0], cmd == "promote"); err != nil {
+			return err
+		}
+		if cmd == "promote" {
+			fmt.Printf("%s is now an admin.\n", strings.ToLower(rest[0]))
+		} else {
+			fmt.Printf("%s is no longer an admin.\n", strings.ToLower(rest[0]))
+		}
 	case "passwd":
 		if _, err := a.users.Get(ctx, rest[0]); err != nil {
 			return err
@@ -218,10 +270,14 @@ func runUser(ctx context.Context, args []string) error {
 			return err
 		}
 		if len(list) == 0 {
-			fmt.Println("No users yet. Create one with: telegram-mcp user create NAME")
+			fmt.Println("No users yet. Create the admin with: telegram-mcp user create NAME --admin")
 		}
 		for _, u := range list {
-			fmt.Printf("%s\tcreated %s\n", u.Username, u.CreatedAt.Format("2006-01-02"))
+			role := "user"
+			if u.IsAdmin {
+				role = "admin"
+			}
+			fmt.Printf("%s\t%s\tcreated %s\n", u.Username, role, u.CreatedAt.Format("2006-01-02"))
 		}
 	default:
 		return fmt.Errorf("unknown user command %q", cmd)
@@ -234,6 +290,9 @@ func runUser(ctx context.Context, args []string) error {
 func (a *app) deleteUser(ctx context.Context, name string) error {
 	u, err := a.users.Get(ctx, name)
 	if err != nil {
+		return err
+	}
+	if err := a.users.CheckDelete(ctx, name); err != nil {
 		return err
 	}
 	if a.accounts != nil {

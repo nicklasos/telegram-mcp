@@ -25,7 +25,10 @@ import (
 	"github.com/nicklasos/telegram-mcp/internal/users"
 )
 
-const password = "correct horse battery"
+const (
+	password   = "correct horse battery"
+	setupToken = "test-setup-token"
+)
 
 type fakeLogins struct {
 	started   string // "qr" or the phone number
@@ -81,6 +84,7 @@ func newEnv(t *testing.T) *env {
 	e.h = New(Deps{
 		Users: e.users, Accounts: e.accounts, Logins: e.logins, Telegram: e.tg,
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), PublicURL: "http://localhost:8080",
+		SetupToken: setupToken,
 	})
 	return e
 }
@@ -93,10 +97,14 @@ type client struct {
 	userID  int64
 }
 
-func (e *env) user(name string) *client {
+func (e *env) user(name string) *client { return e.newClient(name, false) }
+
+func (e *env) admin(name string) *client { return e.newClient(name, true) }
+
+func (e *env) newClient(name string, admin bool) *client {
 	e.t.Helper()
 	ctx := context.Background()
-	u, err := e.users.Create(ctx, name, password)
+	u, err := e.users.Create(ctx, name, password, admin)
 	require.NoError(e.t, err)
 	token, err := e.users.CreateSession(ctx, u.ID)
 	require.NoError(e.t, err)
@@ -148,7 +156,7 @@ func (c *client) link(tgID int64, username string) accounts.Account {
 
 func TestLogin(t *testing.T) {
 	e := newEnv(t)
-	_, err := e.users.Create(context.Background(), "nick", password)
+	_, err := e.users.Create(context.Background(), "nick", password, false)
 	require.NoError(t, err)
 	b := e.anon()
 
@@ -175,7 +183,7 @@ func TestLogin(t *testing.T) {
 
 func TestLoginRateLimit(t *testing.T) {
 	e := newEnv(t)
-	_, err := e.users.Create(context.Background(), "nick", password)
+	_, err := e.users.Create(context.Background(), "nick", password, false)
 	require.NoError(t, err)
 	b := e.anon()
 	for range 10 {

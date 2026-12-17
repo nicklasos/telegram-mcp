@@ -12,8 +12,8 @@ run: ## Run the web server locally
 	go run ./cmd/telegram-mcp serve
 
 .PHONY: user
-user: ## Create a user: make user NAME=nick
-	go run ./cmd/telegram-mcp user create $(NAME)
+user: ## Create a user: make user NAME=nick (add ADMIN=--admin for an admin)
+	go run ./cmd/telegram-mcp user create $(NAME) $(ADMIN)
 
 .PHONY: build
 build: ## Build the binary into bin/

@@ -10,18 +10,41 @@ import (
 	"time"
 )
 
+const countAdmins = `-- name: CountAdmins :one
+SELECT COUNT(*) FROM users WHERE is_admin = 1
+`
+
+func (q *Queries) CountAdmins(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countAdmins)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countUsers = `-- name: CountUsers :one
+SELECT COUNT(*) FROM users
+`
+
+func (q *Queries) CountUsers(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countUsers)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createUser = `-- name: CreateUser :one
-INSERT INTO users (username, password_hash) VALUES (?, ?)
-RETURNING id, username, password_hash, created_at, updated_at
+INSERT INTO users (username, password_hash, is_admin) VALUES (?, ?, ?)
+RETURNING id, username, password_hash, created_at, updated_at, is_admin
 `
 
 type CreateUserParams struct {
 	Username     string
 	PasswordHash string
+	IsAdmin      int64
 }
 
 func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, error) {
-	row := q.db.QueryRowContext(ctx, createUser, arg.Username, arg.PasswordHash)
+	row := q.db.QueryRowContext(ctx, createUser, arg.Username, arg.PasswordHash, arg.IsAdmin)
 	var i User
 	err := row.Scan(
 		&i.ID,
@@ -29,6 +52,7 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.PasswordHash,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.IsAdmin,
 	)
 	return i, err
 }
@@ -95,7 +119,7 @@ func (q *Queries) DeleteWebSession(ctx context.Context, tokenHash []byte) error 
 }
 
 const getUser = `-- name: GetUser :one
-SELECT id, username, password_hash, created_at, updated_at FROM users WHERE id = ?
+SELECT id, username, password_hash, created_at, updated_at, is_admin FROM users WHERE id = ?
 `
 
 func (q *Queries) GetUser(ctx context.Context, id int64) (User, error) {
@@ -107,12 +131,13 @@ func (q *Queries) GetUser(ctx context.Context, id int64) (User, error) {
 		&i.PasswordHash,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.IsAdmin,
 	)
 	return i, err
 }
 
 const getUserByUsername = `-- name: GetUserByUsername :one
-SELECT id, username, password_hash, created_at, updated_at FROM users WHERE username = ?
+SELECT id, username, password_hash, created_at, updated_at, is_admin FROM users WHERE username = ?
 `
 
 func (q *Queries) GetUserByUsername(ctx context.Context, username string) (User, error) {
@@ -124,12 +149,13 @@ func (q *Queries) GetUserByUsername(ctx context.Context, username string) (User,
 		&i.PasswordHash,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.IsAdmin,
 	)
 	return i, err
 }
 
 const getWebSession = `-- name: GetWebSession :one
-SELECT web_sessions.user_id, web_sessions.csrf_token, web_sessions.expires_at, users.username
+SELECT web_sessions.user_id, web_sessions.csrf_token, web_sessions.expires_at, users.username, users.is_admin
 FROM web_sessions
 JOIN users ON users.id = web_sessions.user_id
 WHERE web_sessions.token_hash = ?
@@ -140,6 +166,7 @@ type GetWebSessionRow struct {
 	CsrfToken string
 	ExpiresAt time.Time
 	Username  string
+	IsAdmin   int64
 }
 
 func (q *Queries) GetWebSession(ctx context.Context, tokenHash []byte) (GetWebSessionRow, error) {
@@ -150,12 +177,13 @@ func (q *Queries) GetWebSession(ctx context.Context, tokenHash []byte) (GetWebSe
 		&i.CsrfToken,
 		&i.ExpiresAt,
 		&i.Username,
+		&i.IsAdmin,
 	)
 	return i, err
 }
 
 const listUsers = `-- name: ListUsers :many
-SELECT id, username, password_hash, created_at, updated_at FROM users ORDER BY username
+SELECT id, username, password_hash, created_at, updated_at, is_admin FROM users ORDER BY username
 `
 
 func (q *Queries) ListUsers(ctx context.Context) ([]User, error) {
@@ -173,6 +201,7 @@ func (q *Queries) ListUsers(ctx context.Context) ([]User, error) {
 			&i.PasswordHash,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.IsAdmin,
 		); err != nil {
 			return nil, err
 		}
@@ -185,6 +214,24 @@ func (q *Queries) ListUsers(ctx context.Context) ([]User, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const setUserAdmin = `-- name: SetUserAdmin :execrows
+UPDATE users SET is_admin = ?, updated_at = CURRENT_TIMESTAMP
+WHERE username = ?
+`
+
+type SetUserAdminParams struct {
+	IsAdmin  int64
+	Username string
+}
+
+func (q *Queries) SetUserAdmin(ctx context.Context, arg SetUserAdminParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setUserAdmin, arg.IsAdmin, arg.Username)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const updateUserPassword = `-- name: UpdateUserPassword :execrows
