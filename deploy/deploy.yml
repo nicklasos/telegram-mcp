@@ -1,0 +1,239 @@
+# Installs or updates telegram-mcp on a server that already has nginx,
+# supervisor, git, make and Go. Safe to run again: every release is the same
+# command.
+#
+#   ansible-playbook deploy.yml                 # all hosts in inventory/hosts.yml
+#   ansible-playbook deploy.yml -l dev          # one host
+#
+# It clones (or pulls) the repository into app_root, writes .env, builds the
+# binary, runs it under supervisor as app_user, adds an nginx site for
+# domain and checks that it answers. It touches no other site or program.
+- name: Deploy telegram-mcp
+  hosts: all
+  become: true
+  vars:
+    public_url: "{{ 'https' if tls_mode == 'cloudflare' else 'http' }}://{{ domain }}"
+    env_path: "{{ app_root }}/.env"
+    binary: "{{ app_root }}/bin/{{ app_name }}"
+    nginx_site: "/etc/nginx/sites-available/{{ app_name }}.conf"
+  pre_tasks:
+    - name: Check the settings
+      ansible.builtin.assert:
+        that:
+          - domain is defined and domain != 'example.com'
+          - app_name is match('^[a-z][a-z0-9-]*$')
+          - app_port | int > 1024
+          - tls_mode in ['cloudflare', 'none']
+          - telegram_app_id is defined and (telegram_app_id | string) is match('^[0-9]+$')
+          - telegram_api_hash is defined and telegram_api_hash | length >= 16
+        fail_msg: >-
+          Set telegram_app_id and telegram_api_hash in group_vars/all/secrets.yml
+          (copy secrets.example.yml), and domain, app_port and tls_mode
+          (cloudflare or none) for the host in inventory/hosts.yml.
+        quiet: true
+
+  tasks:
+    # ---------------------------------------------------------------- code
+    - name: Clone or pull the repository
+      ansible.builtin.git:
+        repo: "{{ repo_url }}"
+        dest: "{{ app_root }}"
+        version: "{{ repo_branch }}"
+        accept_hostkey: true
+      register: checkout
+
+    - name: Create the data and log folders
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.owner }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - { path: "{{ data_dir }}", owner: "{{ app_user }}", mode: "0750" }
+        - { path: "{{ log_dir }}", owner: root, mode: "0755" }
+
+    # ---------------------------------------------------------------- .env
+    # The encryption key must never change by accident: changing it makes
+    # every stored Telegram session unreadable. Keep the server's key; create
+    # one only on the first deploy.
+    - name: Look for an existing .env
+      ansible.builtin.stat:
+        path: "{{ env_path }}"
+      register: env_stat
+
+    - name: Read the existing encryption key
+      ansible.builtin.slurp:
+        src: "{{ env_path }}"
+      register: env_old
+      when: env_stat.stat.exists
+      no_log: true
+
+    - name: Pick the encryption key
+      ansible.builtin.set_fact:
+        server_encryption_key: >-
+          {{ (env_old.content | b64decode | regex_search('(?m)^ENCRYPTION_KEY=(.+)$', '\1') | default([''], true) | first)
+             if env_stat.stat.exists else '' }}
+      no_log: true
+
+    - name: Refuse to change the encryption key by accident
+      ansible.builtin.assert:
+        that: >-
+          (encryption_key | default('')) == '' or server_encryption_key == ''
+          or (encryption_key | default('')) == server_encryption_key
+          or (rotate_encryption_key | default(false) | bool)
+        fail_msg: >-
+          encryption_key in secrets.yml differs from the key on the server.
+          Changing it makes everyone link their Telegram accounts again. Remove
+          it from secrets.yml to keep the server's key, or pass
+          -e rotate_encryption_key=true if you really mean to change it.
+        quiet: true
+
+    - name: Create an encryption key (first deploy)
+      ansible.builtin.command: openssl rand -base64 32
+      register: new_key
+      when: (encryption_key | default('')) == '' and server_encryption_key == ''
+      changed_when: true
+      no_log: true
+
+    - name: Write .env
+      ansible.builtin.template:
+        src: templates/env.j2
+        dest: "{{ env_path }}"
+        owner: root
+        group: "{{ app_user }}"
+        mode: "0640"
+      vars:
+        final_encryption_key: >-
+          {{ (encryption_key | default('')) or server_encryption_key or new_key.stdout }}
+      register: env_file
+      no_log: true
+
+    # --------------------------------------------------------------- build
+    - name: Build
+      ansible.builtin.command: make build
+      args:
+        chdir: "{{ app_root }}"
+      environment:
+        PATH: "{{ ansible_env.PATH }}:{{ go_extra_path }}"
+        # Let an older Go fetch the toolchain go.mod asks for.
+        GOTOOLCHAIN: auto
+        GOFLAGS: -buildvcs=false
+      changed_when: checkout.changed
+
+    # ---------------------------------------------------------- supervisor
+    - name: Write the supervisor program
+      ansible.builtin.template:
+        src: templates/supervisor.conf.j2
+        dest: "/etc/supervisor/conf.d/{{ app_name }}.conf"
+        mode: "0644"
+      register: supervisor_conf
+
+    - name: Load the supervisor program (starts it)
+      ansible.builtin.command: supervisorctl update {{ app_name }}
+      when: supervisor_conf.changed
+      changed_when: true
+
+    - name: Restart the server
+      ansible.builtin.command: supervisorctl restart {{ app_name }}
+      when: not supervisor_conf.changed
+      changed_when: true
+
+    - name: Wait for the server to report healthy
+      block:
+        - name: Check /healthz on the server
+          ansible.builtin.uri:
+            url: "http://127.0.0.1:{{ app_port }}/healthz"
+            status_code: 200
+          register: health
+          until: health.status == 200
+          retries: 30
+          delay: 2
+      rescue:
+        - name: Read the end of the log
+          ansible.builtin.command: tail -n 40 {{ log_dir }}/{{ app_name }}.log
+          register: log_tail
+          changed_when: false
+          failed_when: false
+
+        - name: Report the failure
+          ansible.builtin.fail:
+            msg: "{{ app_name }} did not become healthy. Last log lines:\n{{ log_tail.stdout }}"
+
+    # --------------------------------------------------------------- nginx
+    - name: Set up the nginx site
+      block:
+        - name: Write the nginx site
+          ansible.builtin.template:
+            src: templates/nginx.conf.j2
+            dest: "{{ nginx_site }}"
+            mode: "0644"
+          register: nginx_conf
+
+        - name: Enable the nginx site
+          ansible.builtin.file:
+            src: "{{ nginx_site }}"
+            dest: "/etc/nginx/sites-enabled/{{ app_name }}.conf"
+            state: link
+          register: nginx_link
+
+        - name: Check the nginx configuration
+          ansible.builtin.command: nginx -t
+          changed_when: false
+
+        - name: Reload nginx
+          ansible.builtin.service:
+            name: nginx
+            state: reloaded
+          when: nginx_conf.changed or nginx_link.changed
+      rescue:
+        # Never leave a shared nginx with a configuration that does not load.
+        - name: Take the broken site out again
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop:
+            - "/etc/nginx/sites-enabled/{{ app_name }}.conf"
+            - "{{ nginx_site }}"
+
+        - name: Report the failure
+          ansible.builtin.fail:
+            msg: "nginx rejected the site for {{ domain }}; it was removed again. See the nginx -t output above."
+
+    # -------------------------------------------------------------- report
+    - name: Check the public URL
+      ansible.builtin.uri:
+        url: "{{ public_url }}/healthz"
+        status_code: 200
+        validate_certs: true
+      delegate_to: localhost
+      become: false
+      register: public_health
+      failed_when: false
+
+    - name: See whether the server has users
+      ansible.builtin.command:
+        cmd: runuser -u {{ app_user }} -- env ENV_FILE={{ env_path }} {{ binary }} user list
+        chdir: "{{ app_root }}"
+      register: user_list
+      changed_when: false
+
+    - name: Done
+      ansible.builtin.debug:
+        msg: |-
+          {{ app_name }} is running at {{ public_url }} (commit {{ checkout.after[:7] }}).
+          {% if public_health.status | default(0) != 200 %}
+          But {{ public_url }}/healthz did not answer from here ({{ public_health.msg | default('no answer') }}).
+          Check DNS and Cloudflare for {{ domain }}.
+          {% endif %}
+          {% if 'No users yet' in user_list.stdout %}
+
+          There are no users yet. Create the first admin either way:
+            - open the one-time setup link from the server's log:
+                ssh {{ ansible_user | default('root') }}@{{ ansible_host | default(inventory_hostname) }} grep -o 'setup_url=[^ ]*' {{ log_dir }}/{{ app_name }}.log | tail -n 1
+            - or on the server:
+                cd {{ app_root }} && sudo -u {{ app_user }} ENV_FILE=.env ./bin/{{ app_name }} user create NAME --admin
+          {% else %}
+          Users:
+          {{ user_list.stdout | indent(2, true) }}
+          {% endif %}

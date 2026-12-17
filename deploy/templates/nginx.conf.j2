@@ -1,0 +1,40 @@
+# Written by Ansible (deploy/templates/nginx.conf.j2). Only this site; other
+# sites on the server are not touched.
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name {{ domain }};
+
+    server_tokens off;
+    client_max_body_size 1m;
+    access_log /var/log/nginx/{{ app_name }}.access.log;
+    error_log /var/log/nginx/{{ app_name }}.error.log;
+{% if tls_mode == 'cloudflare' %}
+
+    # Every request arrives from Cloudflare; restore the visitor's address.
+    # Per server, so it cannot clash with another site on this machine.
+{% for range in cloudflare_ips %}
+    set_real_ip_from {{ range }};
+{% endfor %}
+    real_ip_header CF-Connecting-IP;
+{% endif %}
+
+    location / {
+        proxy_pass http://127.0.0.1:{{ app_port }};
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto {{ 'https' if tls_mode == 'cloudflare' else '$scheme' }};
+        proxy_set_header X-Forwarded-Host $host;
+
+        # MCP (coming next) streams responses: no buffering, long reads.
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_connect_timeout 10s;
+        proxy_send_timeout 3600s;
+        proxy_read_timeout 3600s;
+    }
+}

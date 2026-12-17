@@ -40,3 +40,8 @@ go.work.sum
 *.db-shm
 *.db-wal
 /telegram-mcp
+
+# Deploy: server addresses and secrets stay local
+/deploy/inventory/hosts.yml
+/deploy/group_vars/all/secrets.yml
+/deploy/*.retry

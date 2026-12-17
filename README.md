@@ -100,6 +100,54 @@ named by `ENV_FILE`. See [.env.example](.env.example).
 | `TRUST_PROXY` | `true` behind nginx: the client address for login rate limits comes from `X-Real-IP`. |
 | `DATABASE_PATH`, `HOST`, `PORT`, `LOG_LEVEL`, `LOG_FORMAT` | As usual. |
 
+## Deploy
+
+### With Ansible (server with nginx and supervisor)
+
+`deploy/deploy.yml` installs or updates the server: it clones or pulls the
+repository into `/var/www/telegram-mcp`, writes `.env` (creating the
+encryption key on the first run and keeping it afterwards), builds the
+binary, runs it under supervisor as `www-data`, adds an nginx site for the
+domain and checks that it answers. It touches no other site or program. The
+server needs git, make, Go (an older Go downloads the needed one), nginx and
+supervisor.
+
+```bash
+cd deploy
+cp inventory/hosts.example.yml inventory/hosts.yml       # server address, domain, port
+cp secrets.example.yml group_vars/all/secrets.yml       # Telegram API id and hash
+cd .. && make deploy-remote
+```
+
+Both copied files are ignored by git. Or skip `hosts.yml` and name the server
+on the command line:
+
+```bash
+make deploy-remote DEPLOY_HOST=203.0.113.10 DEPLOY_DOMAIN=tg.example.com DEPLOY_PORT=7081
+```
+
+`make deploy-check` checks the playbook and lists the servers it would deploy
+to. Run `make deploy-remote` again for every release, or `make deploy` on the
+server itself (pull, build, restart). With `tls_mode: cloudflare` (default),
+Cloudflare terminates TLS and nginx listens on port 80; `tls_mode: none` is
+plain http.
+
+The first deploy prints how to create the first admin: the one-time setup
+link from the server log, or `user create NAME --admin` on the server.
+
+### With Docker
+
+```bash
+cp .env.example .env        # PUBLIC_URL, ENCRYPTION_KEY (make key), TELEGRAM_APP_ID, TELEGRAM_API_HASH
+docker compose up -d --build
+docker compose logs | grep setup_url     # one-time link to create the first admin
+```
+
+The database lives in the `data` volume. The port is published on
+`127.0.0.1:8080` only (`HOST_PORT` changes it): put a reverse proxy with TLS in
+front and set `PUBLIC_URL` to its address. Console commands run inside the
+container: `docker compose exec telegram-mcp /app/telegram-mcp user list`.
+
 ## Security
 
 - Whoever runs the server can use every linked Telegram account: sessions are

@@ -1,0 +1,19 @@
+; Written by Ansible (deploy/templates/supervisor.conf.j2).
+
+[program:{{ app_name }}]
+command={{ app_root }}/bin/{{ app_name }} serve
+directory={{ app_root }}
+environment=ENV_FILE="{{ app_root }}/.env"
+user={{ app_user }}
+autostart=true
+autorestart=true
+startsecs=5
+startretries=3
+; Logs go to stderr; keep them in one file.
+redirect_stderr=true
+stdout_logfile={{ log_dir }}/{{ app_name }}.log
+stdout_logfile_maxbytes=10MB
+stdout_logfile_backups=10
+stopsignal=TERM
+; The server finishes open requests for up to 20 seconds before it exits.
+stopwaitsecs=30

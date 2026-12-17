@@ -1,0 +1,10 @@
+.git
+.env
+.env.*
+!.env.example
+bin/
+data/
+/telegram-mcp
+deploy/
+*.db
+*.db-*
