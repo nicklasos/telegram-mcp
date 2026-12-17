@@ -20,6 +20,7 @@ import (
 
 	"github.com/nicklasos/telegram-mcp/internal/accounts"
 	"github.com/nicklasos/telegram-mcp/internal/db"
+	"github.com/nicklasos/telegram-mcp/internal/oauth"
 	"github.com/nicklasos/telegram-mcp/internal/secret"
 	"github.com/nicklasos/telegram-mcp/internal/telegram"
 	"github.com/nicklasos/telegram-mcp/internal/users"
@@ -69,6 +70,8 @@ type env struct {
 	accounts *accounts.Service
 	logins   *fakeLogins
 	tg       *fakeTelegram
+	oauthSvc *oauth.Service
+	oauthSrv *oauth.Server
 }
 
 func newEnv(t *testing.T) *env {
@@ -81,10 +84,13 @@ func newEnv(t *testing.T) *env {
 	require.NoError(t, err)
 
 	e := &env{t: t, users: users.NewServiceWithCost(conn, bcrypt.MinCost), accounts: accounts.NewService(conn, box), logins: &fakeLogins{}, tg: &fakeTelegram{}}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	e.oauthSvc = oauth.NewService(conn)
+	e.oauthSrv = oauth.NewServer(e.oauthSvc, "http://localhost:8080", ClientIP(false), log)
 	e.h = New(Deps{
 		Users: e.users, Accounts: e.accounts, Logins: e.logins, Telegram: e.tg,
-		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), PublicURL: "http://localhost:8080",
-		SetupToken: setupToken,
+		Log: log, PublicURL: "http://localhost:8080",
+		SetupToken: setupToken, OAuth: e.oauthSrv, Connections: e.oauthSvc,
 	})
 	return e
 }
@@ -260,7 +266,7 @@ func TestAccountsPage(t *testing.T) {
 	assert.Contains(t, body, "@nick_tg")
 	assert.Contains(t, body, "@nick_work")
 	assert.Contains(t, body, "default")
-	assert.Contains(t, body, "Claude can't read any chats yet")
+	assert.Contains(t, body, "No chats are shared yet")
 	assert.Contains(t, body, "SESSION_REVOKED")
 
 	rec := c.post("/accounts/"+strconv.FormatInt(b.ID, 10)+"/default", nil)
@@ -318,7 +324,7 @@ func TestChooseChats(t *testing.T) {
 		refs[ch.Ref()] = ch.AccessHash
 	}
 	assert.Equal(t, map[string]int64{"channel:20": 2020, "user:1": 11}, refs)
-	assert.Contains(t, c.get("/accounts").Body.String(), "Saved. Claude can read 2 chats from @nick_tg.")
+	assert.Contains(t, c.get("/accounts").Body.String(), "Saved. AI apps can read 2 chats from @nick_tg.")
 
 	body = c.get(path).Body.String()
 	assert.Contains(t, body, `value="channel:20" id="c-channel:20" checked`)

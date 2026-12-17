@@ -1,0 +1,30 @@
+{{define "content"}}
+{{with .Data}}
+<section class="card narrow consent">
+  <h1>Allow {{.AppName}}?</h1>
+  <p><strong>{{.AppName}}</strong> wants to read your Telegram chats through this server.</p>
+  <ul class="perms">
+    <li class="yes">Read and search messages in the <strong>{{.ChatsAllowed}} {{if eq .ChatsAllowed 1}}chat{{else}}chats{{end}}</strong> you checked{{if gt .Accounts 1}}, on your {{.Accounts}} Telegram accounts{{end}}.</li>
+    <li class="no">It can't see other chats, send messages or mark anything as read.</li>
+    <li class="no">You can disconnect it any time on the Connect page.</li>
+  </ul>
+  {{if eq .Accounts 0}}
+  <p class="notice">You haven't linked a Telegram account yet. You can allow now and <a href="/link">link one</a> later.</p>
+  {{else if eq .ChatsAllowed 0}}
+  <p class="notice">You haven't checked any chats yet, so it will see nothing until you <a href="/accounts">choose some</a>.</p>
+  {{end}}
+  <form method="post" action="/oauth/authorize" class="consent-actions">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+    {{range $k, $v := .Params}}<input type="hidden" name="{{$k}}" value="{{index $v 0}}">{{end}}
+    <button name="decision" value="allow" class="primary">Allow</button>
+    <button name="decision" value="deny">Cancel</button>
+  </form>
+  <p class="muted small">Then you go back to <strong>{{.Destination}}</strong>. The app chose the name “{{.AppName}}” itself: allow only if you just added this connector.</p>
+</section>
+{{else}}
+<section class="card narrow">
+  <h1>Cannot connect</h1>
+  <p>Go back to the app and add the connector again. If it keeps failing, check that you copied the address from the <a href="/connect">Connect</a> page.</p>
+</section>
+{{end}}
+{{end}}

@@ -1,6 +1,7 @@
 # telegram-mcp
 
-An MCP server that lets Claude read the Telegram chats you choose, hosted on
+An MCP server that lets AI apps (Claude, ChatGPT, Cursor, agents, ...) read the
+Telegram chats you choose, hosted on
 your own server. It logs in as your Telegram account (the user API, like
 Telegram Desktop), not as a bot, so it sees your real chats.
 
@@ -14,25 +15,84 @@ Telegram Desktop), not as a bot, so it sees your real chats.
 - Telegram sessions are **encrypted at rest** (AES-256-GCM). Messages are never
   stored: every call reads Telegram live.
 
-> Status: step 1 of 4 is done (users, web login, linking accounts, choosing
-> chats). Next: the MCP tools, then the HTTP MCP endpoint with OAuth for
-> Claude, then deployment.
+Connect any MCP app with one address, `https://YOUR-SERVER/mcp`: see
+[Connect an AI app](#connect-an-ai-app).
 
 ## How it works
 
 ```
-Claude ──MCP──▶ telegram-mcp ──MTProto──▶ Telegram
+AI app ──MCP──▶ telegram-mcp ──MTProto──▶ Telegram
                    │
-                   ├─ web pages: log in, link accounts, choose chats
-                   └─ SQLite: users, encrypted sessions, chosen chats
+                   ├─ /mcp: the tools, behind OAuth
+                   ├─ web pages: log in, link accounts, choose chats, connect apps
+                   └─ SQLite: users, encrypted sessions, chosen chats, OAuth tokens
 ```
 
 1. An admin adds a user on the Users page (or `telegram-mcp user create nick`).
 2. The user logs in on the web page and links a Telegram account. Telegram
    lists the server as **telegram-mcp** in Settings → Devices; ending it there
    cuts the server off.
-3. The user checks the chats Claude may read.
-4. The user adds the server as a connector in Claude (coming in step 3).
+3. The user checks the chats AI apps may read.
+4. The user adds the server to their AI app, logs in on the page that opens
+   and allows it. The app can now read the checked chats, nothing else.
+
+## Connect an AI app
+
+Every user gives their app the same address: the server's `PUBLIC_URL` plus
+`/mcp`, e.g. `https://tg.example.com/mcp`. The **Connect** page shows it with
+a Copy button. When you connect, the app opens this site, you log in with
+your telegram-mcp username and password and click **Allow**; the app then
+reads only your checked chats.
+
+**Any MCP app**: add a remote MCP server (a "connector" or "integration")
+with the address; choose OAuth if asked. The app registers itself.
+
+**Example: Claude** (claude.ai, desktop and mobile apps)
+
+1. Settings → Connectors → **Add custom connector**.
+2. Name it *Telegram* and paste the address.
+3. Click **Connect**, log in on the page that opens, click **Allow**.
+
+On Team and Enterprise plans an owner adds the connector first; then each
+person connects it.
+
+**Example: Claude Code**
+
+```bash
+claude mcp add --transport http telegram https://tg.example.com/mcp
+```
+
+Then run `/mcp` in Claude Code, pick *telegram* and log in.
+
+The Connect page lists your connected apps; **Disconnect** ends an app's
+access at once. Changing a user's password disconnects all their apps.
+
+### Tools
+
+All read-only; nothing is marked as read.
+
+| Tool | What it does |
+| --- | --- |
+| `list_accounts` | Your linked Telegram accounts and how many chats each allows |
+| `list_chats` | The chats you allowed, with unread counts; filter by name, kind, unread |
+| `read_messages` | Messages of one chat; page back with `before_id`, see context with `around_id` |
+| `search_messages` | Search one chat or all allowed chats, optionally by date |
+| `whats_new` | Unread messages in allowed chats, most recently active first |
+| `aimed_at_me` | Unread direct messages, and group messages that mention or reply to you |
+
+Chats are named by the id `list_chats` gives (`channel:123`), an
+`@username` or their title. Tools look at all your accounts unless `account`
+names one. Messages are text only; attachments are named ("photo", "voice
+message", "file report.pdf").
+
+### How the login works
+
+The server is its own OAuth 2.1 authorization server, as the MCP spec
+describes: apps find it through `/.well-known/oauth-protected-resource`,
+register themselves (dynamic client registration), and log in with
+authorization code + PKCE. Access tokens last an hour; refresh tokens 60
+days and change on every use. Tokens are random strings stored only as
+SHA-256 hashes.
 
 ## Setup
 
@@ -70,7 +130,9 @@ cannot demote or delete themselves on the web.
 ## Commands
 
 ```
-telegram-mcp serve               run the HTTP server (web pages)
+telegram-mcp serve               run the HTTP server (web pages, OAuth, /mcp)
+telegram-mcp mcp --user NAME     serve the tools on stdin/stdout for one user
+                                 (for an MCP client on the server itself)
 telegram-mcp health              check a running server (for Docker/monitoring)
 telegram-mcp user create NAME [--admin]
                                  create a user (an admin with --admin);
@@ -162,6 +224,13 @@ container: `docker compose exec telegram-mcp /app/telegram-mcp user list`.
   send a strict Content-Security-Policy and cannot be framed.
 - Unlinking an account (or deleting a user) logs the server out of Telegram,
   so it disappears from the account's device list.
+- Apps get access only after the user logs in and clicks Allow on a page that
+  names the app and where it sends you back. Only registered redirect
+  addresses are used; PKCE is required; codes work once and expire in 5
+  minutes. Registration is limited to 30 per hour per address, and unused
+  registrations are deleted after a day.
+- The tools check every chat against the user's allowed list before asking
+  Telegram, so a chat that is not checked can be neither read nor found.
 
 ### Telegram's rules
 
@@ -184,13 +253,15 @@ Code map:
 
 | Path | What |
 | --- | --- |
-| `cmd/telegram-mcp` | Commands: `serve`, `health`, `user …` |
+| `cmd/telegram-mcp` | Commands: `serve`, `mcp`, `health`, `user …` |
 | `config` | Settings from the environment |
 | `internal/users` | Users, bcrypt passwords, browser sessions |
 | `internal/accounts` | Linked Telegram accounts, encrypted sessions, chosen chats |
-| `internal/telegram` | gotd/td clients: login (QR, phone, 2FA), client pool, chat list |
-| `internal/web` | Web pages (Go templates, no JS framework), first-run setup, admin Users page |
-| `internal/httpserver` | HTTP server and `/healthz` |
+| `internal/telegram` | gotd/td clients: login (QR, phone, 2FA), client pool, chat list, messages |
+| `internal/tools` | The MCP tools, limited to allowed chats |
+| `internal/oauth` | OAuth 2.1 server: registration, PKCE codes, tokens, `/mcp` guard |
+| `internal/web` | Web pages (Go templates, no JS framework), first-run setup, Users, Connect and consent pages |
+| `internal/httpserver` | HTTP server: `/healthz`, OAuth, `/mcp`, pages |
 | `migrations` | goose migrations, run on start-up |
 
 Thanks to [Prgebish/mcp-telegram](https://github.com/Prgebish/mcp-telegram)

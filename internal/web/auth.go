@@ -87,10 +87,17 @@ func (h *handler) sameOrigin(next http.Handler) http.Handler {
 	})
 }
 
+// cspWithFormAction is the pages' Content-Security-Policy; formAction lists
+// where forms may send the browser.
+func cspWithFormAction(formAction string) string {
+	return "default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; base-uri 'none'; " +
+		"form-action " + formAction + "; frame-ancestors 'none'"
+}
+
 func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hd := w.Header()
-		hd.Set("Content-Security-Policy", "default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+		hd.Set("Content-Security-Policy", cspWithFormAction("'self'"))
 		hd.Set("X-Content-Type-Options", "nosniff")
 		hd.Set("Referrer-Policy", "same-origin") // "no-referrer" makes browsers send Origin: null on form posts
 		hd.Set("X-Frame-Options", "DENY")
@@ -128,17 +135,23 @@ func (h *handler) takeFlash(w http.ResponseWriter, r *http.Request) string {
 	return msg
 }
 
-func (h *handler) clientIP(r *http.Request) string {
-	if h.trustProxy {
-		if ip := strings.TrimSpace(r.Header.Get("X-Real-IP")); ip != "" {
-			return ip
+func (h *handler) clientIP(r *http.Request) string { return ClientIP(h.trustProxy)(r) }
+
+// ClientIP returns a function that gives a request's client address; with
+// trustProxy it believes nginx's X-Real-IP header.
+func ClientIP(trustProxy bool) func(*http.Request) string {
+	return func(r *http.Request) string {
+		if trustProxy {
+			if ip := strings.TrimSpace(r.Header.Get("X-Real-IP")); ip != "" {
+				return ip
+			}
 		}
+		host, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil {
+			return r.RemoteAddr
+		}
+		return host
 	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
 }
 
 // safeNext keeps redirects after login on this site.

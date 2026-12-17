@@ -7,7 +7,7 @@
 {{if not .Data}}
 <section class="card">
   <p>No Telegram account is linked yet.</p>
-  <p class="muted">Link one, then choose the chats Claude may read. Claude sees nothing else.</p>
+  <p class="muted">Link one, then choose the chats your AI apps may read. They see nothing else.</p>
 </section>
 {{end}}
 
@@ -31,9 +31,9 @@
 
   <p>
     {{if eq .Chats 0}}
-      <strong>Claude can't read any chats yet.</strong> Choose the chats it may read.
+      <strong>No chats are shared yet.</strong> Choose the chats AI apps may read.
     {{else}}
-      Claude can read <strong>{{.Chats}}</strong> {{if eq .Chats 1}}chat{{else}}chats{{end}}.
+      AI apps can read <strong>{{.Chats}}</strong> {{if eq .Chats 1}}chat{{else}}chats{{end}}.
     {{end}}
   </p>
 

@@ -59,6 +59,9 @@ type Deps struct {
 	// SetupToken opens the first-run setup page (/setup?token=...) while the
 	// server has no users. Empty disables it.
 	SetupToken string
+	// OAuth and Connections serve the consent and Connect pages.
+	OAuth       OAuth
+	Connections Connections
 }
 
 type handler struct {
@@ -74,6 +77,9 @@ type handler struct {
 	loginLimit *limiter
 	setupToken string
 	setupMu    sync.Mutex
+
+	oauth       OAuth
+	connections Connections
 }
 
 // New returns the web handler. It panics if the embedded templates are
@@ -87,7 +93,7 @@ func New(d Deps) http.Handler {
 		users: d.Users, accounts: d.Accounts, logins: d.Logins, tg: d.Telegram, log: d.Log,
 		origin: u.Scheme + "://" + u.Host, secure: u.Scheme == "https", trustProxy: d.TrustProxy,
 		pages: parsePages(), loginLimit: newLimiter(10, 15*time.Minute),
-		setupToken: d.SetupToken,
+		setupToken: d.SetupToken, oauth: d.OAuth, connections: d.Connections,
 	}
 
 	static, _ := fs.Sub(staticFS, "static")
@@ -118,6 +124,10 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("POST /admin/users/{name}/password", h.requireAdmin(h.resetPassword))
 	mux.HandleFunc("POST /admin/users/{name}/admin", h.requireAdmin(h.setAdmin))
 	mux.HandleFunc("POST /admin/users/{name}/delete", h.requireAdmin(h.deleteUser))
+	mux.HandleFunc("GET /oauth/authorize", h.requireUser(h.authorizePage))
+	mux.HandleFunc("POST /oauth/authorize", h.requireUser(h.authorize))
+	mux.HandleFunc("GET /connect", h.requireUser(h.connectPage))
+	mux.HandleFunc("POST /connect/{id}/disconnect", h.requireUser(h.disconnect))
 	return securityHeaders(h.sameOrigin(mux))
 }
 
@@ -132,7 +142,7 @@ func parsePages() map[string]*template.Template {
 		},
 	}
 	pages := map[string]*template.Template{}
-	for _, name := range []string{"login", "accounts", "link", "chats", "setup", "users"} {
+	for _, name := range []string{"login", "accounts", "link", "chats", "setup", "users", "authorize", "connect"} {
 		pages[name] = template.Must(template.New("layout.html").Funcs(funcs).
 			ParseFS(templateFS, "templates/layout.html", "templates/"+name+".html"))
 	}
@@ -141,6 +151,7 @@ func parsePages() map[string]*template.Template {
 
 // view is the data every page gets.
 type view struct {
+	Nav     string // the menu item to highlight
 	Title   string
 	User    string
 	IsAdmin bool
@@ -153,6 +164,7 @@ type view struct {
 func (h *handler) render(w http.ResponseWriter, r *http.Request, page string, status int, v view) {
 	sess := sessionFrom(r.Context())
 	v.User, v.IsAdmin, v.CSRF = sess.Username, sess.IsAdmin, sess.CSRFToken
+	v.Nav = navFor(r.URL.Path)
 	if v.Flash == "" {
 		v.Flash = h.takeFlash(w, r)
 	}
@@ -161,6 +173,19 @@ func (h *handler) render(w http.ResponseWriter, r *http.Request, page string, st
 	if err := h.pages[page].Execute(w, v); err != nil {
 		h.log.Error("render page", "page", page, "error", err)
 	}
+}
+
+// navFor names the menu item a page belongs to.
+func navFor(path string) string {
+	switch {
+	case strings.HasPrefix(path, "/accounts"), strings.HasPrefix(path, "/link"):
+		return "accounts"
+	case strings.HasPrefix(path, "/connect"), strings.HasPrefix(path, "/oauth"):
+		return "connect"
+	case strings.HasPrefix(path, "/admin"):
+		return "users"
+	}
+	return ""
 }
 
 func (h *handler) serverError(w http.ResponseWriter, r *http.Request, err error) {
@@ -389,7 +414,7 @@ func (h *handler) saveChats(w http.ResponseWriter, r *http.Request) {
 		h.serverError(w, r, err)
 		return
 	}
-	h.flash(w, fmt.Sprintf("Saved. Claude can read %d %s from %s.", len(chosen), plural(len(chosen), "chat", "chats"), acct.Label()))
+	h.flash(w, fmt.Sprintf("Saved. AI apps can read %d %s from %s.", len(chosen), plural(len(chosen), "chat", "chats"), acct.Label()))
 	http.Redirect(w, r, "/accounts", http.StatusSeeOther)
 }
 

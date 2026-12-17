@@ -5,7 +5,7 @@
 
   {{if not .Data.Active}}
     <p>The server logs in to your Telegram account like a new device. Telegram will list it as <strong>telegram-mcp</strong> in Settings → Devices, and you can end it there at any time.</p>
-    <p class="muted small">Claude only reads the chats you choose after linking. Your code and cloud password go straight to Telegram; the server does not store them.</p>
+    <p class="muted small">Connected apps only read the chats you choose after linking. Your code and cloud password go straight to Telegram; the server does not store them.</p>
 
     <h2>With a QR code</h2>
     <form method="post" action="/link/qr">
@@ -58,7 +58,7 @@
 
   {{else if eq $s.Step "done"}}
     <p class="notice">Linked <strong>{{$s.Account}}</strong>.</p>
-    <p>Now choose the chats Claude may read. Until you do, it reads nothing.</p>
+    <p>Now choose the chats AI apps may read. Until you do, they read nothing.</p>
     <a class="button primary" href="/accounts/{{$s.AccountID}}/chats">Choose chats</a>
 
   {{else if eq $s.Step "failed"}}

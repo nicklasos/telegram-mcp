@@ -1,0 +1,69 @@
+{{define "content"}}
+<div class="heading">
+  <h1>Connect an AI app</h1>
+</div>
+
+<section class="card">
+  <h2 class="first">Your connector address</h2>
+  <p class="muted">This is an MCP server: give this address to any AI app or assistant that supports MCP. It's the same for everyone on this server: when you connect, the app opens this site and asks you to log in, so it gets your chats only.</p>
+  <div class="copy-row">
+    <input id="mcp-url" value="{{.Data.MCPURL}}" readonly aria-label="Connector address">
+    <button type="button" class="primary" data-copy="mcp-url">Copy</button>
+  </div>
+</section>
+
+<div class="clients">
+  <section class="card">
+    <h2 class="first">Any MCP app</h2>
+    <p class="muted small">Chat apps, IDEs, agents</p>
+    <ol>
+      <li>Add a remote MCP server (often called a connector or integration).</li>
+      <li>Paste the address. If asked how to log in, choose <strong>OAuth</strong>.</li>
+      <li>This site opens: log in and click <strong>Allow</strong>.</li>
+    </ol>
+    <p class="muted small">The app registers itself; there is no key to copy.</p>
+  </section>
+
+  <section class="card">
+    <h2 class="first">Example: Claude</h2>
+    <p class="muted small">claude.ai, the desktop and mobile apps</p>
+    <ol>
+      <li><strong>Settings → Connectors → Add custom connector</strong>.</li>
+      <li>Name it <em>Telegram</em> and paste the address.</li>
+      <li>Click <strong>Connect</strong>, log in here and click <strong>Allow</strong>.</li>
+    </ol>
+  </section>
+
+  <section class="card">
+    <h2 class="first">Example: a terminal agent</h2>
+    <p class="muted small">Claude Code</p>
+    <pre><code>claude mcp add --transport http telegram {{.Data.MCPURL}}</code></pre>
+    <p>Then run <code>/mcp</code>, pick <em>telegram</em> and log in.</p>
+  </section>
+</div>
+
+<h2>Connected apps</h2>
+{{if .Data.Grants}}
+<table class="chats grants">
+  <thead><tr><th>App</th><th>Goes to</th><th>Connected</th><th>Last used</th><th></th></tr></thead>
+  <tbody>
+  {{range .Data.Grants}}
+  <tr>
+    <td><strong>{{.ClientName}}</strong></td>
+    <td class="muted">{{.RedirectHost}}</td>
+    <td>{{date .CreatedAt}}</td>
+    <td>{{date .LastUsedAt}}</td>
+    <td class="num">
+      <form method="post" action="/connect/{{.ID}}/disconnect" class="inline" data-confirm="Disconnect {{.ClientName}}? It will no longer be able to read your chats.">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}">
+        <button class="danger">Disconnect</button>
+      </form>
+    </td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+{{else}}
+<section class="card"><p class="muted">No apps are connected yet.</p></section>
+{{end}}
+{{end}}

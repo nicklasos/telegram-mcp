@@ -207,7 +207,8 @@ func (s *Service) Authenticate(ctx context.Context, username, password string) (
 	return fromRow(row), nil
 }
 
-// SetPassword changes a user's password and logs out all their browsers.
+// SetPassword changes a user's password, logs out all their browsers and
+// disconnects their apps (Claude, ...), which must then connect again.
 func (s *Service) SetPassword(ctx context.Context, username, password string) error {
 	if err := ValidatePassword(password); err != nil {
 		return err
@@ -228,7 +229,10 @@ func (s *Service) SetPassword(ctx context.Context, username, password string) er
 	if err != nil {
 		return err
 	}
-	return s.queries.DeleteUserWebSessions(ctx, row.ID)
+	if err := s.queries.DeleteUserWebSessions(ctx, row.ID); err != nil {
+		return err
+	}
+	return s.queries.DeleteUserOAuthGrants(ctx, row.ID)
 }
 
 // CheckDelete says whether Delete would succeed (ErrNotFound, ErrLastAdmin),

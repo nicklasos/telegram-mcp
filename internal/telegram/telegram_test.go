@@ -171,3 +171,72 @@ func TestSubmitOnlyWhenAsked(t *testing.T) {
 	_, err = a.wait(ctx)
 	assert.ErrorIs(t, err, context.DeadlineExceeded)
 }
+
+func TestConvertMessages(t *testing.T) {
+	res := &tg.MessagesChannelMessages{
+		Messages: []tg.MessageClass{
+			&tg.Message{ID: 3, PeerID: &tg.PeerChannel{ChannelID: 5}, FromID: &tg.PeerUser{UserID: 1}, Date: 1_800_000_000,
+				Message: "look", Media: &tg.MessageMediaPhoto{}, Mentioned: true,
+				ReplyTo: &tg.MessageReplyHeader{ReplyToMsgID: 2}},
+			&tg.MessageService{ID: 2, PeerID: &tg.PeerChannel{ChannelID: 5}},
+			&tg.Message{ID: 1, PeerID: &tg.PeerChannel{ChannelID: 5}, Date: 1_800_000_000, Message: "post",
+				Media: &tg.MessageMediaDocument{Document: &tg.Document{Attributes: []tg.DocumentAttributeClass{
+					&tg.DocumentAttributeFilename{FileName: "report.pdf"},
+				}}}},
+		},
+		Users: []tg.UserClass{&tg.User{ID: 1, FirstName: "Anna", LastName: "K"}},
+		Chats: []tg.ChatClass{&tg.Channel{ID: 5, Title: "News"}},
+	}
+	got := convert(res)
+	require.Len(t, got, 2, "service messages are skipped")
+	assert.Equal(t, Message{
+		ID: 3, Chat: "channel:5", Date: time.Unix(1_800_000_000, 0).UTC(), From: "Anna K", FromRef: "user:1",
+		Mentioned: true, Text: "look", Media: "photo", ReplyTo: 2,
+	}, got[0])
+	assert.Equal(t, "News", got[1].From, "a channel post is from the channel")
+	assert.Equal(t, "file report.pdf", got[1].Media)
+}
+
+func TestConvertPrivateChat(t *testing.T) {
+	res := &tg.MessagesMessages{
+		Messages: []tg.MessageClass{
+			&tg.Message{ID: 2, Out: true, PeerID: &tg.PeerUser{UserID: 1}, Message: "hi"},
+			&tg.Message{ID: 1, PeerID: &tg.PeerUser{UserID: 1}, Message: "hello"},
+		},
+		Users: []tg.UserClass{&tg.User{ID: 1, Username: "anna"}},
+	}
+	res.Messages[1].(*tg.Message).SetFwdFrom(tg.MessageFwdHeader{FromName: "Bob"})
+	got := convert(res)
+	require.Len(t, got, 2)
+	assert.Equal(t, "me", got[0].From)
+	assert.True(t, got[0].Out)
+	assert.Equal(t, "@anna", got[1].From, "incoming private messages are from the chat's user")
+	assert.Equal(t, "Bob", got[1].Forwarded)
+}
+
+func TestMediaLabel(t *testing.T) {
+	doc := func(attrs ...tg.DocumentAttributeClass) tg.MessageMediaClass {
+		return &tg.MessageMediaDocument{Document: &tg.Document{Attributes: attrs}}
+	}
+	cases := map[string]tg.MessageMediaClass{
+		"":                &tg.MessageMediaWebPage{},
+		"voice message":   doc(&tg.DocumentAttributeAudio{Voice: true}),
+		"audio song.mp3":  doc(&tg.DocumentAttributeAudio{}, &tg.DocumentAttributeFilename{FileName: "song.mp3"}),
+		"video message":   doc(&tg.DocumentAttributeVideo{RoundMessage: true}),
+		"sticker 😀":       doc(&tg.DocumentAttributeSticker{Alt: "😀"}),
+		"GIF":             doc(&tg.DocumentAttributeVideo{}, &tg.DocumentAttributeAnimated{}),
+		"location":        &tg.MessageMediaGeo{},
+		"poll: Lunch?":    &tg.MessageMediaPoll{Poll: tg.Poll{Question: tg.TextWithEntities{Text: "Lunch?"}}},
+		"contact: Anna K": &tg.MessageMediaContact{FirstName: "Anna", LastName: "K"},
+	}
+	for want, m := range cases {
+		assert.Equal(t, want, mediaLabel(m))
+	}
+}
+
+func TestChatErr(t *testing.T) {
+	err := chatErr(tgerr.New(400, "CHANNEL_PRIVATE"))
+	assert.ErrorIs(t, err, ErrChatUnavailable)
+	other := errors.New("boom")
+	assert.Equal(t, other, chatErr(other))
+}

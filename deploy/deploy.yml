@@ -222,6 +222,7 @@
       ansible.builtin.debug:
         msg: |-
           {{ app_name }} is running at {{ public_url }} (commit {{ checkout.after[:7] }}).
+          Connector address for MCP apps: {{ public_url }}/mcp
           {% if public_health.status | default(0) != 200 %}
           But {{ public_url }}/healthz did not answer from here ({{ public_health.msg | default('no answer') }}).
           Check DNS and Cloudflare for {{ domain }}.

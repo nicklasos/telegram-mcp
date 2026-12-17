@@ -1,5 +1,5 @@
-// Package httpserver serves the HTTP side: health checks and the web pages.
-// The MCP endpoint and OAuth for Claude come next.
+// Package httpserver serves the HTTP side: health checks, the web pages, the
+// OAuth endpoints and the MCP endpoint.
 package httpserver
 
 import (
@@ -15,11 +15,27 @@ import (
 	"github.com/nicklasos/telegram-mcp/config"
 )
 
-// New returns the HTTP handler. pages serves everything but /healthz.
-func New(conn *sql.DB, pages http.Handler, log *slog.Logger) http.Handler {
+// OAuth serves the OAuth endpoints and guards the MCP endpoint (oauth.Server).
+type OAuth interface {
+	Routes(mux *http.ServeMux)
+	Protect(h http.Handler) http.Handler
+}
+
+// MCPPath is where the MCP endpoint lives.
+const MCPPath = "/mcp"
+
+// New returns the HTTP handler. pages serves everything that is not health,
+// OAuth or MCP. oauth and mcp may be nil (tests).
+func New(conn *sql.DB, pages http.Handler, oauth OAuth, mcp http.Handler, log *slog.Logger) http.Handler {
 	mux := http.NewServeMux()
 	if pages != nil {
 		mux.Handle("/", pages)
+	}
+	if oauth != nil {
+		oauth.Routes(mux)
+		if mcp != nil {
+			mux.Handle(MCPPath, oauth.Protect(mcp))
+		}
 	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		status, code := "ok", http.StatusOK

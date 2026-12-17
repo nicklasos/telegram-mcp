@@ -20,7 +20,7 @@ func TestHealthz(t *testing.T) {
 	conn, err := db.Open(context.Background(), filepath.Join(t.TempDir(), "test.db"))
 	require.NoError(t, err)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	h := New(conn, nil, log)
+	h := New(conn, nil, nil, nil, log)
 
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
@@ -39,7 +39,7 @@ func TestNothingElseIsServed(t *testing.T) {
 	conn, err := db.Open(context.Background(), filepath.Join(t.TempDir(), "test.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
-	h := New(conn, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	h := New(conn, nil, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	for _, path := range []string{"/", "/mcp", "/accounts"} {
 		rec := httptest.NewRecorder()

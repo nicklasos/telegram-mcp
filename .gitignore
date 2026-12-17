@@ -45,3 +45,7 @@ go.work.sum
 /deploy/inventory/hosts.yml
 /deploy/group_vars/all/secrets.yml
 /deploy/*.retry
+
+# macOS and local scratch files
+.DS_Store
+/stuff/

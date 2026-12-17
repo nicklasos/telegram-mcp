@@ -3,7 +3,8 @@
 //
 // Usage:
 //
-//	telegram-mcp serve                 run the HTTP server (web pages)
+//	telegram-mcp serve                 run the HTTP server (web pages, OAuth, MCP)
+//	telegram-mcp mcp --user NAME       serve the MCP tools on stdin/stdout for one user
 //	telegram-mcp health                check a running HTTP server
 //	telegram-mcp user create NAME [--admin]  create a user (asks for a password)
 //	telegram-mcp user promote NAME     make a user an admin
@@ -32,6 +33,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/term"
 
 	"github.com/nicklasos/telegram-mcp/config"
@@ -39,8 +41,10 @@ import (
 	"github.com/nicklasos/telegram-mcp/internal/db"
 	"github.com/nicklasos/telegram-mcp/internal/httpserver"
 	"github.com/nicklasos/telegram-mcp/internal/logger"
+	"github.com/nicklasos/telegram-mcp/internal/oauth"
 	"github.com/nicklasos/telegram-mcp/internal/secret"
 	"github.com/nicklasos/telegram-mcp/internal/telegram"
+	"github.com/nicklasos/telegram-mcp/internal/tools"
 	"github.com/nicklasos/telegram-mcp/internal/users"
 	"github.com/nicklasos/telegram-mcp/internal/web"
 )
@@ -48,7 +52,10 @@ import (
 const usage = `telegram-mcp ` + config.AppVersion + `
 
 Commands:
-  serve               Run the HTTP server (HOST, PORT)
+  serve               Run the HTTP server (HOST, PORT): web pages, OAuth and
+                      the MCP endpoint at PUBLIC_URL/mcp
+  mcp --user NAME     Serve the MCP tools over stdin/stdout for one user,
+                      for local MCP clients on the server itself
   health              Check that the HTTP server on PORT is healthy
   user create NAME [--admin]
                       Create a user; asks for the password. Admins manage
@@ -75,6 +82,8 @@ func main() {
 	switch os.Args[1] {
 	case "serve":
 		err = runServe(ctx)
+	case "mcp":
+		err = runStdio(ctx, os.Args[2:])
 	case "health":
 		err = runHealth(ctx)
 	case "user":
@@ -162,15 +171,78 @@ func runServe(ctx context.Context) error {
 			"setup_url", web.SetupURL(a.cfg.PublicURL, setupToken))
 	}
 
+	oauthSvc := oauth.NewService(a.conn)
+	go oauthSvc.RunCleanup(ctx, func(err error) { a.log.Error("oauth cleanup", "error", err) })
+	oauthServer := oauth.NewServer(oauthSvc, a.cfg.PublicURL, web.ClientIP(a.cfg.TrustProxy), a.log)
+
 	pages := web.New(web.Deps{
 		Users: a.users, Accounts: a.accounts, Logins: logins, Telegram: pool, Log: a.log,
 		PublicURL: a.cfg.PublicURL, TrustProxy: a.cfg.TrustProxy, SetupToken: setupToken,
+		OAuth: oauthServer, Connections: oauthSvc,
 	})
+
+	mcpServer := tools.New(tools.Deps{
+		Telegram: pool, Accounts: a.accounts, PublicURL: a.cfg.PublicURL, Log: a.log,
+		User: func(_ context.Context, req *mcp.CallToolRequest) (int64, error) {
+			if req.Extra != nil {
+				if id, ok := oauth.UserID(req.Extra.TokenInfo); ok {
+					return id, nil
+				}
+			}
+			return 0, errors.New("not signed in")
+		},
+	})
+	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return mcpServer },
+		&mcp.StreamableHTTPOptions{
+			// Each request carries its own access token; no sessions to keep.
+			Stateless: true,
+			// nginx connects from 127.0.0.1 with the public Host header; every
+			// request needs a valid token anyway, which DNS rebinding can't get.
+			DisableLocalhostProtection: true,
+			Logger:                     a.log,
+		})
+
 	addr := net.JoinHostPort(a.cfg.Host, a.cfg.Port)
-	a.log.Info("web pages", "url", a.cfg.PublicURL)
-	err = httpserver.Run(ctx, addr, httpserver.New(a.conn, pages, a.log), a.log)
+	a.log.Info("web pages", "url", a.cfg.PublicURL, "mcp", oauthServer.Resource())
+	err = httpserver.Run(ctx, addr, httpserver.New(a.conn, pages, oauthServer, mcpHandler, a.log), a.log)
 	pool.StopAll()
 	return err
+}
+
+// runStdio serves the MCP tools for one user on stdin/stdout. Logs go to
+// stderr, so they never mix with the protocol.
+func runStdio(ctx context.Context, args []string) error {
+	var name string
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--user" && i+1 < len(args):
+			name = args[i+1]
+			i++
+		case strings.HasPrefix(args[i], "--user="):
+			name = strings.TrimPrefix(args[i], "--user=")
+		default:
+			return fmt.Errorf("unknown argument %q; usage: telegram-mcp mcp --user NAME", args[i])
+		}
+	}
+	if name == "" {
+		return errors.New("usage: telegram-mcp mcp --user NAME")
+	}
+	a, err := newApp(ctx, true)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = a.conn.Close() }()
+	u, err := a.users.Get(ctx, name)
+	if err != nil {
+		return fmt.Errorf("user %s: %w", name, err)
+	}
+	pool := telegram.NewPool(ctx, a.telegramConfig(), a.accounts, a.log)
+	defer pool.StopAll()
+	server := tools.New(tools.Deps{
+		Telegram: pool, Accounts: a.accounts, PublicURL: a.cfg.PublicURL, Log: a.log,
+		User: func(context.Context, *mcp.CallToolRequest) (int64, error) { return u.ID, nil },
+	})
+	return server.Run(ctx, &mcp.StdioTransport{})
 }
 
 func runHealth(ctx context.Context) error {

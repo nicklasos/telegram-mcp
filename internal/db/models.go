@@ -20,6 +20,41 @@ type AllowedChat struct {
 	CreatedAt  time.Time
 }
 
+type OauthClient struct {
+	ID           string
+	SecretHash   []byte
+	Name         string
+	RedirectUris string
+	CreatedAt    int64
+}
+
+type OauthCode struct {
+	CodeHash      []byte
+	ClientID      string
+	UserID        int64
+	RedirectUri   string
+	CodeChallenge string
+	Resource      string
+	Scope         string
+	ExpiresAt     int64
+}
+
+type OauthGrant struct {
+	ID         int64
+	UserID     int64
+	ClientID   string
+	Scope      string
+	CreatedAt  int64
+	LastUsedAt int64
+}
+
+type OauthToken struct {
+	TokenHash []byte
+	GrantID   int64
+	Kind      string
+	ExpiresAt int64
+}
+
 type TelegramAccount struct {
 	ID           int64
 	UserID       int64

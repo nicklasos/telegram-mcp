@@ -1,7 +1,7 @@
 {{define "content"}}
 {{$d := .Data}}
 <div class="heading">
-  <h1>Chats Claude may read <span class="muted">· {{$d.Account.Label}}</span></h1>
+  <h1>Chats AI apps may read <span class="muted">· {{$d.Account.Label}}</span></h1>
   <a href="/accounts">Back to accounts</a>
 </div>
 
@@ -27,7 +27,7 @@
   </div>
 
   <p class="muted small">
-    Only checked chats are visible to Claude. Chats you join later stay hidden until you check them here.
+    Only checked chats are visible to connected apps. Chats you join later stay hidden until you check them here.
     {{if $d.Capped}}Showing your {{len $d.Rows}} most recent chats.{{end}}
   </p>
 

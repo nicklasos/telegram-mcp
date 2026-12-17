@@ -9,16 +9,25 @@
 </head>
 <body>
   <header class="top">
-    <a class="brand" href="/accounts">telegram-mcp</a>
-    {{if .User}}
-    <form method="post" action="/logout" class="inline">
-      <input type="hidden" name="csrf" value="{{.CSRF}}">
-      <a href="/accounts">Accounts</a>
-      {{if .IsAdmin}}<a href="/admin/users">Users</a>{{end}}
-      <span class="muted">{{.User}}</span>
-      <button class="link">Log out</button>
-    </form>
-    {{end}}
+    <div class="top-inner">
+      <a class="brand" href="/accounts">
+        <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M21.4 3.6 2.9 10.7c-1.3.5-1.2 1.3-.2 1.6l4.7 1.5 1.8 5.6c.2.6.4.8.9.8s.6-.2.9-.5l2.3-2.2 4.8 3.5c.9.5 1.5.2 1.7-.8l3.1-14.6c.3-1.3-.5-1.9-1.5-1.2Zm-3.1 3.2-8.5 7.7-.3 3.6-1.5-4.6 10.1-6.4c.4-.3.6 0 .2.3Z"/></svg>
+        <span>telegram-mcp</span>
+      </a>
+      {{if .User}}
+      <nav class="menu" aria-label="Main">
+        <a href="/accounts"{{if eq .Nav "accounts"}} aria-current="page"{{end}}>Accounts</a>
+        <a href="/connect"{{if eq .Nav "connect"}} aria-current="page"{{end}}>Connect</a>
+        {{if .IsAdmin}}<a href="/admin/users"{{if eq .Nav "users"}} aria-current="page"{{end}}>Users</a>{{end}}
+      </nav>
+      <form method="post" action="/logout" class="userbox">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <span class="avatar" aria-hidden="true">{{slice .User 0 1}}</span>
+        <span class="who">{{.User}}{{if .IsAdmin}} <span class="badge">admin</span>{{end}}</span>
+        <button class="ghost">Log out</button>
+      </form>
+      {{end}}
+    </div>
   </header>
   <main>
     {{if .Flash}}<p class="notice">{{.Flash}}</p>{{end}}

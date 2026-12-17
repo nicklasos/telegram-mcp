@@ -33,8 +33,10 @@ const dialogTTL = 2 * time.Minute
 // Dialog is a chat in the account's chat list.
 type Dialog struct {
 	accounts.Chat
-	Unread     int
-	LastActive time.Time
+	Unread         int
+	UnreadMentions int // unread messages that mention or reply to the account
+	ReadInboxMaxID int // the last incoming message the account has read
+	LastActive     time.Time
 }
 
 // Dialogs loads the account's chats, most recent first. A list loaded in the
@@ -76,7 +78,7 @@ func dialogFrom(dlg tg.DialogClass, ent peer.Entities) (Dialog, bool) {
 	if !ok {
 		return Dialog{}, false // a folder entry, not a chat
 	}
-	out := Dialog{Unread: d.UnreadCount}
+	out := Dialog{Unread: d.UnreadCount, UnreadMentions: d.UnreadMentionsCount, ReadInboxMaxID: d.ReadInboxMaxID}
 	switch p := d.Peer.(type) {
 	case *tg.PeerUser:
 		u, ok := ent.User(p.UserID)
