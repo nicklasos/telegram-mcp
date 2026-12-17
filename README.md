@@ -1,9 +1,9 @@
 # telegram-mcp
 
 An MCP server that lets AI apps (Claude, ChatGPT, Cursor, agents, ...) read the
-Telegram chats you choose, hosted on
-your own server. It logs in as your Telegram account (the user API, like
-Telegram Desktop), not as a bot, so it sees your real chats.
+Telegram chats you choose, hosted on your own server. It logs in as your
+Telegram account (the user API, like Telegram Desktop), not as a bot, so it
+sees your real chats.
 
 - **Several users** on one server. Admins add them on the web Users page or
   from the console.
@@ -15,59 +15,83 @@ Telegram Desktop), not as a bot, so it sees your real chats.
 - Telegram sessions are **encrypted at rest** (AES-256-GCM). Messages are never
   stored: every call reads Telegram live.
 
-Connect any MCP app with one address, `https://YOUR-SERVER/mcp`: see
-[Connect an AI app](#connect-an-ai-app).
+<p align="center"><img src="docs/screenshots/connect.png" alt="The Connect page: the connector address to copy, setup steps and connected apps" width="820"></p>
 
-## How it works
+## How to use it
 
-```
-AI app ──MCP──▶ telegram-mcp ──MTProto──▶ Telegram
-                   │
-                   ├─ /mcp: the tools, behind OAuth
-                   ├─ web pages: log in, link accounts, choose chats, connect apps
-                   └─ SQLite: users, encrypted sessions, chosen chats, OAuth tokens
-```
+You need an account on a telegram-mcp server: an admin creates it on the
+Users page (or with `telegram-mcp user create NAME`). Log in at the server's
+address, then:
 
-1. An admin adds a user on the Users page (or `telegram-mcp user create nick`).
-2. The user logs in on the web page and links a Telegram account. Telegram
-   lists the server as **telegram-mcp** in Settings → Devices; ending it there
-   cuts the server off.
-3. The user checks the chats AI apps may read.
-4. The user adds the server to their AI app, logs in on the page that opens
-   and allows it. The app can now read the checked chats, nothing else.
+### 1. Link your Telegram account
 
-## Connect an AI app
+On **Accounts**, click **Link a Telegram account** and scan the code with
+Telegram on your phone (Settings → Devices → Link Desktop Device), or log in
+with your phone number and the code Telegram sends. The server shows up in
+Telegram's device list as **telegram-mcp**; ending that session there cuts the
+server off. You can link several accounts.
 
-Every user gives their app the same address: the server's `PUBLIC_URL` plus
-`/mcp`, e.g. `https://tg.example.com/mcp`. The **Connect** page shows it with
-a Copy button. When you connect, the app opens this site, you log in with
-your telegram-mcp username and password and click **Allow**; the app then
-reads only your checked chats.
+| Scan the code with Telegram | The account is linked |
+| --- | --- |
+| ![Linking a Telegram account with a QR code](docs/screenshots/link.png) | ![The Accounts page with one linked account](docs/screenshots/accounts.png) |
 
-**Any MCP app**: add a remote MCP server (a "connector" or "integration")
-with the address; choose OAuth if asked. The app registers itself.
+### 2. Choose the chats AI apps may read
 
-**Example: Claude** (claude.ai, desktop and mobile apps)
+Click **Choose chats**, check the chats you want to share and click **Save**.
+Nothing is shared until you do, and chats you join later stay hidden until you
+check them here.
 
-1. Settings → Connectors → **Add custom connector**.
-2. Name it *Telegram* and paste the address.
-3. Click **Connect**, log in on the page that opens, click **Allow**.
+<p align="center"><img src="docs/screenshots/chats.png" alt="The chat picker: checkboxes next to each chat" width="820"></p>
 
-On Team and Enterprise plans an owner adds the connector first; then each
-person connects it.
+### 3. Add the server to your AI app
 
-**Example: Claude Code**
+Open **Connect** and copy the address: the server's `PUBLIC_URL` plus `/mcp`,
+e.g. `https://tg.example.com/mcp`. It is the same for everyone on the server;
+each person logs in as themselves when they connect, so an app only ever gets
+that person's chats. There is no key to copy.
+
+**Any MCP app** (chat apps, IDEs, agents): add a remote MCP server, often
+called a *connector* or *integration*, with the address. If asked how to log
+in, choose OAuth. The app registers itself.
+
+**Example: Claude** (claude.ai, desktop and mobile apps): Settings →
+Connectors → **Add custom connector**, name it *Telegram*, paste the address
+and click **Connect**. On Team and Enterprise plans an owner adds the
+connector first; then each person connects it.
+
+**Example: Claude Code** (or another terminal agent):
 
 ```bash
 claude mcp add --transport http telegram https://tg.example.com/mcp
 ```
 
-Then run `/mcp` in Claude Code, pick *telegram* and log in.
+Then run `/mcp`, pick *telegram* and log in.
 
-The Connect page lists your connected apps; **Disconnect** ends an app's
-access at once. Changing a user's password disconnects all their apps.
+### 4. Allow it
 
-### Tools
+The app opens a page on your server. Log in, check the app name and where it
+sends you back, and click **Allow**. The app chose its own name, so allow only
+an app you just added.
+
+<p align="center"><img src="docs/screenshots/consent.png" alt="The consent page: Allow My AI assistant?" width="640"></p>
+
+### 5. Ask about your chats
+
+The app now sees the tools below and picks them itself. For example:
+
+- *What's new in my Telegram since this morning?*
+- *Did anyone mention me or ask me something I haven't answered?*
+- *Summarize today's discussion in Product team.*
+- *Find the message where Alex sent the release date.*
+- *What did Go Weekly post this week?*
+
+Answers come from your checked chats only, read live from Telegram. Nothing
+is marked as read, and nothing is sent.
+
+**Disconnect** an app on the Connect page to end its access at once.
+Changing a user's password disconnects all their apps.
+
+## Tools
 
 All read-only; nothing is marked as read.
 
@@ -84,6 +108,19 @@ Chats are named by the id `list_chats` gives (`channel:123`), an
 `@username` or their title. Tools look at all your accounts unless `account`
 names one. Messages are text only; attachments are named ("photo", "voice
 message", "file report.pdf").
+
+## How it works
+
+```
+AI app ──MCP──▶ telegram-mcp ──MTProto──▶ Telegram
+                   │
+                   ├─ /mcp: the tools, behind OAuth
+                   ├─ web pages: log in, link accounts, choose chats, connect apps
+                   └─ SQLite: users, encrypted sessions, chosen chats, OAuth tokens
+```
+
+The server only reads. It waits between Telegram calls and keeps no copy of
+your messages.
 
 ### How the login works
 
